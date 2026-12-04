@@ -1,5 +1,7 @@
 # Family Portal
 
+Tabs: 🎬 Movie Night, 🧸 Creche (Alma's drop-off and pick-up), 🏠 WFH, 🎁 Wishlists.
+
 A small static site with one tab per family page, hosted on GitHub Pages.
 
 ## Add a tab
