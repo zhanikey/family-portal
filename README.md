@@ -1,6 +1,6 @@
 # Family Portal
 
-Tabs: 🎬 Movie Night, 🧸 Creche & WFH (Alma's drop-off/pick-up and who works where), 🎁 Wishlists.
+Tabs: 🎬 Movie Night, 🧸 Creche & WFH (Alma's drop-off/pick-up and who works where), 🗓️ Year (trips, guests, big events), 🎁 Wishlists.
 
 A small static site with one tab per family page, hosted on GitHub Pages.
 
