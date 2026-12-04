@@ -2,9 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Wishlists</title>
-<link rel="stylesheet" href="../css/family.css?v=7">
-<script src="../js/store.js?v=7"></script>
-<script src="../js/family.js?v=7"></script>
+<link rel="stylesheet" href="../css/family.css?v=8">
+<script src="../js/store.js?v=8"></script>
+<script src="../js/family.js?v=8"></script>
 <style>
 .it{display:flex;gap:10px;align-items:flex-start}
 .it .tx{flex:1;min-width:0}
@@ -27,6 +27,7 @@ const save = () => ref.set(W).catch(e => alert("Couldn't save: " + (e.message ||
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 function add() {
+  if (!(UI.list === Number(F.me()) || UI.list === 2)) return;
   const t = $("nt").value.trim(); if (!t) return;
   let link = $("nl").value.trim(); if (link && !/^https?:\/\//i.test(link)) link = "https://" + link;
   const note = $("nn").value.trim();
@@ -43,12 +44,12 @@ function render() {
   if (me === null) return F.whoPicker(el, render);
   const m = Number(me);
   if (UI.list === null) UI.list = m;
-  const mine = UI.list === m;
+  const mine = UI.list === m, canEdit = mine || UI.list === 2; // Alma's list is shared by both parents
   const items = W.items.filter(x => x.owner === UI.list).sort((a, b) => b.at - a.at);
 
   let h = `<div class="row" style="margin-top:0">${LISTS.map((n, i) => `<button ${UI.list === i ? 'class="on"' : ""} data-list="${i}">${LEM[i]} ${F.esc(n)} (${W.items.filter(x => x.owner === i).length})</button>`).join("")}</div>`;
   h += `<h2>${LEM[UI.list]} ${mine ? "Your wishlist" : F.esc(LISTS[UI.list]) + "'s wishlist"}</h2>`;
-  if (!items.length) h += `<p class="mu">Nothing here yet.${mine ? " Add the first wish below ✨" : ""}</p>`;
+  if (!items.length) h += `<p class="mu">Nothing here yet.${canEdit ? " Add the first wish below ✨" : ""}</p>`;
   items.forEach(x => {
     let claim = "";
     if (!mine) {
@@ -56,10 +57,10 @@ function render() {
       else if (x.claimedBy === m) claim = `<span class="got">✅ You're getting this</span> <button class="sm" data-unclaim="${x.id}">Undo</button>`;
       else claim = `<span class="got">🎁 ${F.esc(LISTS[x.claimedBy])} is getting this</span>`;
     }
-    const canDel = mine || x.by === m;
+    const canDel = canEdit;
     h += `<div class="card it"><div class="tx"><b>${F.esc(x.title)}</b>${x.note ? `<span class="mu">${F.esc(x.note)}</span><br>` : ""}${/^https?:\/\//i.test(x.link || "") ? `<a href="${F.attr(x.link)}" target="_blank" rel="noopener">Open link ↗</a>` : ""}${x.by !== x.owner && x.by != null ? `${x.link ? " · " : ""}<span class="mu">added by ${F.esc(LISTS[x.by])}</span>` : ""}${claim ? `<div class="row">${claim}</div>` : ""}</div>${canDel ? `<button class="x" data-del="${x.id}" title="Remove">✕</button>` : ""}</div>`;
   });
-  h += `<h2>➕ Add to ${mine ? "your" : F.esc(LISTS[UI.list]) + "'s"} list</h2>
+  if (canEdit) h += `<h2>➕ Add to ${mine ? "your" : F.esc(LISTS[UI.list]) + "'s"} list</h2>
   <div class="row"><input type="text" id="nt" placeholder="What is it?"></div>
   <div class="row"><input type="url" id="nl" placeholder="Link (optional)"></div>
   <div class="row"><input type="text" id="nn" placeholder="Size, colour, notes (optional)"><button class="pri" id="add">Add</button></div>`;
@@ -69,8 +70,10 @@ function render() {
   el.querySelectorAll("[data-claim]").forEach(b => b.onclick = () => update(b.dataset.claim, x => (x.claimedBy = m, x)));
   el.querySelectorAll("[data-unclaim]").forEach(b => b.onclick = () => update(b.dataset.unclaim, x => (x.claimedBy = null, x)));
   el.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { W.items = W.items.filter(x => x.id !== b.dataset.del); save(); });
-  $("add").onclick = add;
-  ["nt", "nl", "nn"].forEach(i => $(i).onkeydown = e => { if (e.key === "Enter") add(); });
+  if (canEdit) {
+    $("add").onclick = add;
+    ["nt", "nl", "nn"].forEach(i => $(i).onkeydown = e => { if (e.key === "Enter") add(); });
+  }
   F.bindWhoFooter(el, () => { UI.list = null; render(); });
 }
 
