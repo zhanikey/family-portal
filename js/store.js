@@ -51,6 +51,12 @@
     return fsPromise;
   }
 
+  function unpack(d) {
+    if (!d) return null;
+    if (typeof d.json === "string") { try { return JSON.parse(d.json); } catch (e) { return null; } }
+    return d;
+  }
+
   async function openFirestore(cfg, namespace) {
     const code = familyCode();
     if (!code) throw new Error("No family code on this phone yet. Open the family link once.");
@@ -59,8 +65,9 @@
       doc(path) {
         const ref = fs.doc("families/" + code + "/" + namespace + "/" + path.replace(/\//g, "_"));
         return {
-          set: obj => ref.set(JSON.parse(JSON.stringify(obj))),
-          onSnapshot: fn => ref.onSnapshot(s => fn({ exists: s.exists, data: () => s.data() }),
+          // Stored as one JSON string: Firestore can't hold arrays inside arrays.
+          set: obj => ref.set({ json: JSON.stringify(obj) }),
+          onSnapshot: fn => ref.onSnapshot(s => fn({ exists: s.exists, data: () => unpack(s.data()) }),
                                            e => console.error("FamilyStore:", e))
         };
       }
