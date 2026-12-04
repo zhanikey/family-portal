@@ -2,9 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Year plan</title>
-<link rel="stylesheet" href="../css/family.css?v=9">
-<script src="../js/store.js?v=9"></script>
-<script src="../js/family.js?v=9"></script>
+<link rel="stylesheet" href="../css/family.css?v=10">
+<script src="../js/store.js?v=10"></script>
+<script src="../js/family.js?v=10"></script>
 <style>
 .nav{display:flex;gap:8px;align-items:center;margin-bottom:12px}
 .nav .mid{flex:1;text-align:center}
@@ -17,7 +17,8 @@
 .bar.ap{opacity:.75;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.28) 0 6px,transparent 6px 12px)}
 .free{font-size:15px;color:var(--ok);font-weight:800;width:16px;flex:none;text-align:center}
 .ev .tx b{display:block}
-.k-trip{background:#e8590c}.k-guests{background:#1c7ed6}.k-event{background:#ae3ec9}
+.k-trip{background:#e8590c}.k-guests{background:#1c7ed6}.k-event{background:#ae3ec9}.k-closed{background:#868e96}
+.warn{color:#e8590c;font-weight:700}
 .leg{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--mu);margin:8px 0 4px}
 .leg i{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-1px;margin-right:4px}
 .ev{display:flex;gap:10px;align-items:center}
@@ -35,7 +36,7 @@ label.ck{display:flex;gap:6px;align-items:center;font-size:14px}
 </main>
 <script>
 const F = Family, $ = id => document.getElementById(id);
-const KINDS = { trip: ["✈️", "Away from Paris"], guests: ["🏠", "Guests in Paris"], event: ["⭐", "Big event"] };
+const KINDS = { trip: ["✈️", "Away from Paris"], guests: ["🏠", "Guests in Paris"], event: ["⭐", "Big event"], closed: ["🔒", "Creche closed"] };
 let ref, E = [], ready = false, off = 0;
 const UI = { edit: null }; // id of the event being edited, "new", or null
 
@@ -51,6 +52,17 @@ function when(e) {
   }
   const o = { day: "numeric", month: "short" };
   return a.toLocaleDateString(undefined, o) + (e.end !== e.start ? " – " + b.toLocaleDateString(undefined, Object.assign({ year: "numeric" }, o)) : ", " + a.getFullYear());
+}
+
+// For a creche closure: is it covered by a trip, or does it still need a plan?
+function closedNote(e) {
+  let need = 0, d = pd(e.start);
+  for (; F.iso(d) <= e.end; d = F.addDays(d, 1)) {
+    const k = F.iso(d), wd = d.getDay();
+    if (wd === 0 || wd === 6) continue;
+    if (!E.some(t => t.kind === "trip" && t.start <= k && t.end >= k)) need++;
+  }
+  return need ? `<br><span class="warn">⚠️ ${need} weekday${need === 1 ? "" : "s"} to cover: plan time off or childcare</span>` : `<br><span class="mu" style="color:var(--ok)">✓ You're away then</span>`;
 }
 
 function form(e) {
@@ -101,7 +113,7 @@ function render() {
   if (UI.edit) h += form(UI.edit === "new" ? null : E.find(x => x.id === UI.edit));
   else h += `<div class="row"><button class="pri" id="addnew">➕ Add a trip, visit or big event</button></div>`;
   const up = E.filter(e => e.end >= todayIso).sort((x, y) => x.start < y.start ? -1 : 1);
-  h += `<h2>📌 Coming up</h2>` + (up.length ? up.map(e => `<div class="card ev"><span class="dot k-${e.kind}"></span><div class="tx"><b>${KINDS[e.kind][0]} ${F.esc(e.title)}</b><span class="mu">${F.esc(when(e))}${e.note ? " · " + F.esc(e.note) : ""}</span></div><button class="sm" data-ed="${e.id}">Edit</button></div>`).join("") : `<p class="mu">Nothing planned yet.</p>`);
+  h += `<h2>📌 Coming up</h2>` + (up.length ? up.map(e => `<div class="card ev"><span class="dot k-${e.kind}"></span><div class="tx"><b>${KINDS[e.kind][0]} ${F.esc(e.title)}</b><span class="mu">${F.esc(when(e))}${e.note ? " · " + F.esc(e.note) : ""}</span>${e.kind === "closed" ? closedNote(e) : ""}</div><button class="sm" data-ed="${e.id}">Edit</button></div>`).join("") : `<p class="mu">Nothing planned yet.</p>`);
   el.innerHTML = h;
   $("prev").onclick = () => { off--; render(); };
   $("next").onclick = () => { off++; render(); };

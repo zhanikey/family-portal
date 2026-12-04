@@ -2,9 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Creche &amp; WFH</title>
-<link rel="stylesheet" href="../css/family.css?v=9">
-<script src="../js/store.js?v=9"></script>
-<script src="../js/family.js?v=9"></script>
+<link rel="stylesheet" href="../css/family.css?v=10">
+<script src="../js/store.js?v=10"></script>
+<script src="../js/family.js?v=10"></script>
 <style>
 .div{border-top:1px dashed var(--ln);margin:10px 0 2px}
 .nav{display:flex;gap:8px;align-items:center;margin-bottom:12px}
@@ -17,7 +17,8 @@
 </main>
 <script>
 const F = Family, $ = id => document.getElementById(id);
-let cref, wref, D = {}, W = {}, ready = false, week = 0;
+let cref, wref, D = {}, W = {}, Y = [], ready = false, week = 0;
+const closedOn = k => Y.find(e => e.kind === "closed" && e.start <= k && e.end >= k);
 const SLOTS = [["drop", "☀️ Drop-off"], ["pick", "🌙 Pick-up"]], HOME = ["with", "🏡 At home"];
 const WORK = [["home", "🏠", "Home"], ["office", "🏢", "Office"], ["off", "🌴", "Off"]];
 // A slot holds a list of people; older saves held a single number.
@@ -62,9 +63,10 @@ function render() {
   let h = `<div class="nav"><button id="prev">‹</button><div class="mid"><b>${title}</b>${title ? "<br>" : ""}<span class="mu">${F.weekLabel(start)}</span>${week !== 0 ? `<div class="row" style="justify-content:center;margin-top:6px"><button class="sm" id="now">Back to this week</button></div>` : ""}</div><button id="next">›</button></div>`;
   const runs = [0, 0], withA = [0, 0];
   days.forEach(d => {
-    const k = F.iso(d), v = day(k), w = W[k] || {};
+    const k = F.iso(d), w = W[k] || {}, cl = closedOn(k);
+    const v = cl ? Object.assign({}, day(k), { off: true }) : day(k);
     if (v.off) who(v, "with").forEach(p => withA[p]++); else SLOTS.forEach(([s]) => who(v, s).forEach(p => runs[p]++));
-    h += `<div class="card ${k === today ? "today" : ""}"><div class="row" style="margin-top:0"><b class="sp">${F.esc(F.dayName(d))}${k === today ? '<span class="badge">Today</span>' : ""}</b><button class="sm ${v.off ? "on" : ""}" data-off="${k}">🚫 No creche</button></div>`;
+    h += `<div class="card ${k === today ? "today" : ""}"><div class="row" style="margin-top:0"><b class="sp">${F.esc(F.dayName(d))}${k === today ? '<span class="badge">Today</span>' : ""}</b>${cl ? `<span class="sm" style="font-weight:700">🔒 Creche closed</span>` : `<button class="sm ${v.off ? "on" : ""}" data-off="${k}">🚫 No creche</button>`}</div>`;
     (v.off ? [HOME] : SLOTS).forEach(([s, label]) => {
       const l = who(v, s);
       h += `<div class="row seg"><span class="lbl">${label}</span>${F.NAMES.map((n, i) => `<button class="${l.includes(i) ? "on" : ""}" data-k="${k}" data-s="${s}" data-p="${i}">${F.EM[i]} ${F.esc(n)}</button>`).join("")}</div>`;
@@ -92,8 +94,8 @@ function render() {
 }
 
 (async () => {
-  const refs = await F.connect($("app"), [["c", "creche", "app/days"], ["w", "wfh", "app/days"]], d => {
-    D = (d.c && d.c.days) || {}; W = (d.w && d.w.days) || {}; ready = true; render();
+  const refs = await F.connect($("app"), [["c", "creche", "app/days"], ["w", "wfh", "app/days"], ["y", "year", "app/events"]], d => {
+    D = (d.c && d.c.days) || {}; W = (d.w && d.w.days) || {}; Y = (d.y && d.y.events) || []; ready = true; render();
   });
   if (refs) { cref = refs.c; wref = refs.w; }
 })();
