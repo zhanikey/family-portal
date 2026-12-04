@@ -2,9 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Trip planner</title>
-<link rel="stylesheet" href="../css/family.css?v=11">
-<script src="../js/store.js?v=11"></script>
-<script src="../js/family.js?v=11"></script>
+<link rel="stylesheet" href="../css/family.css?v=12">
+<script src="../js/store.js?v=12"></script>
+<script src="../js/family.js?v=12"></script>
 <style>
 .it{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--ln)}
 .it:last-child{border-bottom:0}
@@ -18,7 +18,7 @@
 .grp{font-size:13px;font-weight:800;color:var(--mu);margin:10px 0 0}
 select{font:inherit;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:8px 6px}
 .cd{font-size:28px;font-weight:800;margin:0}
-.trips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+.trips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px}
 .trips button{flex:none}
 </style>
 </head><body><main>
@@ -30,11 +30,16 @@ select{font:inherit;border:2px solid var(--ln);background:var(--card);color:var(
 const F = Family, $ = id => document.getElementById(id);
 const WHO = [...F.NAMES, "Alma", "Shared"], WEM = [...F.EM, "🧸", "👨‍👩‍👧"];
 const SECS = [
-  { k: "todos", t: "✅ Before we leave", ph: "e.g. Ask a neighbour to water plants", dph: "Details (optional)", who: true },
+  { k: "todos", t: "✅ Before we leave", ph: "e.g. Ask a neighbour to water plants", dph: "Details (optional)", who: [0, 1] },
   { k: "bookings", t: "🎫 Bookings", ph: "e.g. Flights Paris → Almaty", dph: "Times, booking ref, link" },
-  { k: "packing", t: "🧳 Packing", ph: "e.g. Warm jacket", who: true, group: true },
+  { k: "packing", t: "🧳 Packing", ph: "e.g. Warm jacket", who: [0, 1, 2, 3], group: true },
   { k: "gifts", t: "🎁 Gifts to bring", ph: "e.g. Macarons", dph: "For whom?" },
 ];
+const TODOS = [
+  "Check passports are valid (Alma's too)", "Check entry rules / visas", "Travel insurance", "Online check-in & seats",
+  "Book a taxi to the airport", "Tell the creche Alma's away", "Out-of-office on at work", "Roaming or local SIM / eSIM",
+  "Some cash in local currency", "Download shows & offline maps", "Refill medicines", "Someone for plants & mail",
+  "Empty the fridge & take out the bins", "Turn the heating down & unplug things", "Pause deliveries"];
 const TEMPLATE = {
   Alma: ["Passport", "Nappies & wipes", "Snacks & bottle", "Favourite toy / doudou", "Pyjamas", "Warm clothes & hat", "Medicine (paracetamol, thermometer)", "Stroller or carrier", "Tablet / books for the flight"],
   Zhanike: ["Passport", "Phone charger", "Warm clothes"],
@@ -73,21 +78,23 @@ function render() {
   SECS.forEach(s => {
     const items = p[s.k] || [], done = items.filter(i => i.done).length;
     h += `<div class="card sec"><h2>${s.t} <span class="mu">${items.length ? done + "/" + items.length : ""}</span></h2>`;
-    const row = i => `<div class="it ${i.done ? "done" : ""}"><input type="checkbox" data-sec="${s.k}" data-done="${i.id}" ${i.done ? "checked" : ""}><div class="tx"><b>${F.esc(i.text)}</b>${s.who && !s.group && i.who != null ? ` <span class="mu">· ${WEM[i.who]} ${F.esc(WHO[i.who])}</span>` : ""}${i.detail ? `<br><span class="mu">${linkify(i.detail)}</span>` : ""}</div><button class="x" data-sec="${s.k}" data-del="${i.id}" title="Remove">✕</button></div>`;
+    const row = i => `<div class="it ${i.done ? "done" : ""}"><input type="checkbox" data-sec="${s.k}" data-done="${i.id}" ${i.done ? "checked" : ""}><div class="tx"><b>${F.esc(i.text)}</b>${s.who && !s.group ? ` <button class="sm" style="padding:1px 7px;font-size:12px" data-sec="${s.k}" data-who="${i.id}">${i.who != null ? WEM[i.who] + " " + F.esc(WHO[i.who]) : "👤 Anyone"}</button>` : ""}${i.detail ? `<br><span class="mu">${linkify(i.detail)}</span>` : ""}</div><button class="x" data-sec="${s.k}" data-del="${i.id}" title="Remove">✕</button></div>`;
     if (s.group) WHO.forEach((w, wi) => {
       const g = items.filter(i => i.who === wi);
       if (g.length) h += `<div class="grp">${WEM[wi]} ${F.esc(w)} · ${g.filter(i => i.done).length}/${g.length}</div>` + g.map(row).join("");
     });
     else h += items.map(row).join("");
     if (!items.length) h += `<p class="mu" style="margin:4px 0">Nothing yet.</p>`;
-    h += `<div class="row"><input type="text" id="n-${s.k}" placeholder="${F.attr(s.ph)}">${s.who ? `<select id="w-${s.k}">${WHO.map((w, wi) => `<option value="${wi}" ${s.group && wi === 2 ? "selected" : ""}>${WEM[wi]}${s.group ? " " + F.esc(w) : ""}</option>`).join("")}${s.group ? "" : `<option value="" selected>Anyone</option>`}</select>` : ""}</div>`;
+    h += `<div class="row"><input type="text" id="n-${s.k}" placeholder="${F.attr(s.ph)}">${s.who ? `<select id="w-${s.k}">${s.group ? "" : `<option value="" selected>Anyone</option>`}${s.who.map(wi => `<option value="${wi}" ${s.group && wi === 2 ? "selected" : ""}>${WEM[wi]} ${F.esc(WHO[wi])}</option>`).join("")}</select>` : ""}</div>`;
     if (s.dph) h += `<div class="row"><input type="text" id="d-${s.k}" placeholder="${F.attr(s.dph)}"></div>`;
-    h += `<div class="row"><button class="pri sm" data-add="${s.k}">Add</button>${s.k === "packing" && !items.length ? `<button class="sm" id="tpl">📋 Start from a packing list</button>` : ""}${s.k === "packing" && items.some(i => i.done) ? `<span class="sp"></span><button class="sm" id="unpack">↺ Untick all</button>` : ""}</div></div>`;
+    h += `<div class="row"><button class="pri sm" data-add="${s.k}">Add</button>${s.k === "packing" && !items.length ? `<button class="sm" id="tpl">📋 Start from a packing list</button>` : ""}${s.k === "todos" && !items.length ? `<button class="sm" id="tpltodo">📋 Add the usual to-dos</button>` : ""}${s.k === "packing" && items.some(i => i.done) ? `<span class="sp"></span><button class="sm" id="unpack">↺ Untick all</button>` : ""}</div></div>`;
   });
   el.innerHTML = h;
 
   el.querySelectorAll("[data-trip]").forEach(b => b.onclick = () => { cur = b.dataset.trip; try { localStorage.setItem("fp_trip", cur); } catch (e) {} render(); });
   el.querySelectorAll("[data-done]").forEach(c => c.onchange = () => setPlan(cur, p => { p[c.dataset.sec] = p[c.dataset.sec].map(i => i.id === c.dataset.done ? Object.assign(i, { done: c.checked }) : i); }));
+  // Tap the name on a to-do to pass it around: Anyone → Zhanike → Serik → Anyone.
+  el.querySelectorAll("[data-who]").forEach(b => b.onclick = () => setPlan(cur, p => { p[b.dataset.sec] = p[b.dataset.sec].map(i => i.id === b.dataset.who ? Object.assign(i, { who: i.who == null ? 0 : i.who === 0 ? 1 : null }) : i); }));
   el.querySelectorAll("[data-del]").forEach(b => b.onclick = () => setPlan(cur, p => { p[b.dataset.sec] = p[b.dataset.sec].filter(i => i.id !== b.dataset.del); }));
   const add = k => {
     const s = SECS.find(x => x.k === k), tx = $("n-" + k).value.trim(); if (!tx) return;
@@ -99,6 +106,7 @@ function render() {
   el.querySelectorAll("[data-add]").forEach(b => b.onclick = () => add(b.dataset.add));
   SECS.forEach(s => { [$("n-" + s.k), $("d-" + s.k)].forEach(i => i && (i.onkeydown = e => { if (e.key === "Enter") add(s.k); })); });
   const tp = $("tpl"); if (tp) tp.onclick = () => setPlan(cur, p => { p.packing = Object.entries(TEMPLATE).flatMap(([w, l]) => l.map(text => ({ id: uid(), text, detail: "", who: WHO.indexOf(w), done: false }))); });
+  const tt = $("tpltodo"); if (tt) tt.onclick = () => setPlan(cur, p => { p.todos = TODOS.map(text => ({ id: uid(), text, detail: "", who: null, done: false })); });
   const up = $("unpack"); if (up) up.onclick = () => setPlan(cur, p => { p.packing = p.packing.map(i => Object.assign(i, { done: false })); });
 }
 
