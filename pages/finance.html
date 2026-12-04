@@ -3,9 +3,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Finance</title>
-<link rel="stylesheet" href="../css/family.css?v=15">
-<script src="../js/store.js?v=15"></script>
-<script src="../js/family.js?v=15"></script>
+<link rel="stylesheet" href="../css/family.css?v=16">
+<script src="../js/store.js?v=16"></script>
+<script src="../js/family.js?v=16"></script>
 <style>
 .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 14px}
 .tabs::-webkit-scrollbar{display:none}
@@ -234,7 +234,7 @@ function importView() {
 }
 function parseRows(text) {
   return text.split(/\r?\n/).map(l => l.split(l.includes("\t") ? "\t" : ";").map(x => x.trim()))
-    .filter(c => c.length >= 6 && c[0] && !/^account$/i.test(c[0]) && !isNaN(num(c[5])));
+    .filter(c => c.length >= 6 && c[0] && c[1] && !/^(account|total)$/i.test(c[0]) && !isNaN(num(c[5])));
 }
 const usDate = s => { const m = String(s).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ""; };
 function guessType(name, t) {
