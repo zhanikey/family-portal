@@ -2,28 +2,38 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Creche</title>
-<link rel="stylesheet" href="../css/family.css?v=5">
-<script src="../js/store.js?v=4"></script>
-<script src="../js/family.js?v=4"></script>
+<link rel="stylesheet" href="../css/family.css?v=6">
+<script src="../js/store.js?v=6"></script>
+<script src="../js/family.js?v=6"></script>
 </head><body><main>
 <h1>🧸 Alma's creche run</h1>
-<p class="tag">Who drops Alma off and who picks her up. Tap a name; tap it again to clear.</p>
+<p class="tag">Who drops Alma off and who picks her up. Tap one name or both; tap again to clear.</p>
 <div id="app"><p class="mu">Packing the nappy bag… 🎒</p></div>
 </main>
 <script>
 const F = Family, $ = id => document.getElementById(id);
-let ref, D = {}, WFH = {}, ready = false, week = 0;
-const SLOTS = [["drop", "☀️ Drop-off"], ["pick", "🌙 Pick-up"]];
+let ref, wref, D = {}, WFH = {}, ready = false, week = 0;
+const SLOTS = [["drop", "☀️ Drop-off"], ["pick", "🌙 Pick-up"]], HOME = ["with", "🏡 At home"];
+// A slot holds a list of people; older saves held a single number.
+const who = (v, s) => v[s] == null ? [] : Array.isArray(v[s]) ? v[s] : [v[s]];
 const WL = { home: "🏠 home", office: "🏢 office", off: "🌴 off" };
 
 const save = () => ref.set({ days: D }).catch(e => alert("Couldn't save: " + (e.message || e)));
 const day = k => D[k] || {};
-function setDay(k, fn) { const v = fn(Object.assign({}, day(k))); if (!v.off && v.drop == null && v.pick == null && !v.note) delete D[k]; else D[k] = v; save(); }
+function setDay(k, fn) { const v = fn(Object.assign({}, day(k))); ["drop", "pick", "with"].forEach(s => { if (!who(v, s).length) delete v[s]; }); if (!v.off) delete v.off; if (!Object.keys(v).length) delete D[k]; else D[k] = v; save(); }
+function toggle(k, s, p) {
+  setDay(k, v => { const l = who(v, s); v[s] = l.includes(p) ? l.filter(x => x !== p) : l.concat(p).sort(); return v; });
+  // Staying home with Alma means working from home that day, unless already marked otherwise.
+  if (s === "with" && who(day(k), s).includes(p) && !(WFH[k] || {})["p" + p] && wref) {
+    WFH = Object.assign({}, WFH, { [k]: Object.assign({}, WFH[k], { ["p" + p]: "home" }) });
+    wref.set({ days: WFH }).catch(() => {});
+  }
+}
 
 function copyLastWeek(start) {
   F.weekdays(start).forEach(d => {
     const k = F.iso(d), prev = D[F.iso(F.addDays(d, -7))];
-    if (prev && !D[k]) D[k] = { drop: prev.drop ?? null, pick: prev.pick ?? null, off: !!prev.off };
+    if (prev && !D[k]) D[k] = JSON.parse(JSON.stringify(prev));
   });
   save();
 }
@@ -37,32 +47,33 @@ function render() {
   const cnt = [0, 0];
   days.forEach(d => {
     const k = F.iso(d), v = day(k), w = WFH[k] || {};
-    SLOTS.forEach(([s]) => { if (!v.off && v[s] != null) cnt[v[s]]++; });
+    if (!v.off) SLOTS.forEach(([s]) => who(v, s).forEach(p => cnt[p]++));
     const hint = F.NAMES.map((n, i) => w["p" + i] ? `${F.EM[i]} ${WL[w["p" + i]]}` : "").filter(Boolean).join(" · ");
-    h += `<div class="card ${k === today ? "today" : ""} ${v.off ? "off" : ""}"><div class="row" style="margin-top:0"><b class="sp">${F.esc(F.dayName(d))}${k === today ? '<span class="badge">Today</span>' : ""}</b><button class="sm ${v.off ? "on" : ""}" data-off="${k}">🚫 No creche</button></div>`;
+    h += `<div class="card ${k === today ? "today" : ""}"><div class="row" style="margin-top:0"><b class="sp">${F.esc(F.dayName(d))}${k === today ? '<span class="badge">Today</span>' : ""}</b><button class="sm ${v.off ? "on" : ""}" data-off="${k}">🚫 No creche</button></div>`;
     if (hint) h += `<div class="mu" style="margin-top:2px">${hint}</div>`;
-    if (!v.off) SLOTS.forEach(([s, label]) => {
-      h += `<div class="row seg"><span class="lbl">${label}</span>${F.NAMES.map((n, i) => `<button class="${v[s] === i ? "on" : ""}" data-k="${k}" data-s="${s}" data-p="${i}">${F.EM[i]} ${F.esc(n)}</button>`).join("")}</div>`;
+    (v.off ? [HOME] : SLOTS).forEach(([s, label]) => {
+      const l = who(v, s);
+      h += `<div class="row seg"><span class="lbl">${label}</span>${F.NAMES.map((n, i) => `<button class="${l.includes(i) ? "on" : ""}" data-k="${k}" data-s="${s}" data-p="${i}">${F.EM[i]} ${F.esc(n)}</button>`).join("")}</div>`;
     });
     h += `</div>`;
   });
   const empty = days.every(d => !D[F.iso(d)]);
   if (empty) h += `<div class="row"><button id="copy">📋 Copy last week's plan</button></div>`;
-  h += `<h2>📊 This week</h2><div class="stats">${F.NAMES.map((n, i) => `<div>${F.EM[i]} ${F.esc(n)}<b>${cnt[i]}</b>run${cnt[i] === 1 ? "" : "s"}</div>`).join("")}</div>`;
+  h += `<h2>📊 This week</h2><div class="stats">${F.NAMES.map((n, i) => `<div>${F.EM[i]} ${F.esc(n)}<b>${cnt[i]}</b>run${cnt[i] === 1 ? "" : "s"}${days.filter(d => (day(F.iso(d)).off) && who(day(F.iso(d)), "with").includes(i)).length ? ` · 🏡 ${days.filter(d => day(F.iso(d)).off && who(day(F.iso(d)), "with").includes(i)).length} home with Alma` : ""}</div>`).join("")}</div>`;
   el.innerHTML = h;
   $("prev").onclick = () => { week--; render(); };
   $("next").onclick = () => { week++; render(); };
   const n = $("now"); if (n) n.onclick = () => { week = 0; render(); };
   const c = $("copy"); if (c) c.onclick = () => copyLastWeek(start);
   el.querySelectorAll("[data-off]").forEach(b => b.onclick = () => setDay(b.dataset.off, v => (v.off = !v.off, v)));
-  el.querySelectorAll("[data-s]").forEach(b => b.onclick = () => setDay(b.dataset.k, v => { const p = Number(b.dataset.p); v[b.dataset.s] = v[b.dataset.s] === p ? null : p; return v; }));
+  el.querySelectorAll("[data-s]").forEach(b => b.onclick = () => toggle(b.dataset.k, b.dataset.s, Number(b.dataset.p)));
 }
 
 (async () => {
   const refs = await F.connect($("app"), [["c", "creche", "app/days"], ["w", "wfh", "app/days"]], d => {
     D = (d.c && d.c.days) || {}; WFH = (d.w && d.w.days) || {}; ready = true; render();
   });
-  if (refs) ref = refs.c;
+  if (refs) { ref = refs.c; wref = refs.w; }
 })();
 </script>
 </body></html>

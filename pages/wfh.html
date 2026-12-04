@@ -2,9 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Work from home</title>
-<link rel="stylesheet" href="../css/family.css?v=5">
-<script src="../js/store.js?v=4"></script>
-<script src="../js/family.js?v=4"></script>
+<link rel="stylesheet" href="../css/family.css?v=6">
+<script src="../js/store.js?v=6"></script>
+<script src="../js/family.js?v=6"></script>
 </head><body><main>
 <h1>🏠 Work from home</h1>
 <p class="tag">Who's home, who's at the office. Tap again to clear.</p>
@@ -12,7 +12,7 @@
 </main>
 <script>
 const F = Family, $ = id => document.getElementById(id);
-let ref, D = {}, ready = false, week = 0;
+let ref, D = {}, C = {}, ready = false, week = 0;
 const OPTS = [["home", "🏠", "Home"], ["office", "🏢", "Office"], ["off", "🌴", "Off"]];
 
 const save = () => ref.set({ days: D }).catch(e => alert("Couldn't save: " + (e.message || e)));
@@ -37,7 +37,9 @@ function render() {
   if (week !== 0) h += `<div class="row"><button class="sm" id="now">Back to this week</button></div>`;
   days.forEach(d => {
     const k = F.iso(d), v = D[k] || {};
+    const c = C[k] || {}, w = c.with == null ? [] : [].concat(c.with);
     h += `<div class="card ${k === today ? "today" : ""}"><b>${F.esc(F.dayName(d))}${k === today ? '<span class="badge">Today</span>' : ""}</b>`;
+    if (c.off) h += `<div class="mu">🧸 No creche${w.length ? " · " + w.map(p => F.EM[p] + " " + F.esc(F.NAMES[p])).join(" & ") + " with Alma" : ""}</div>`;
     F.NAMES.forEach((n, i) => {
       h += `<div class="row seg"><span class="lbl">${F.EM[i]} ${F.esc(n)}</span>${OPTS.map(([s, e, l]) => `<button class="sm ${v["p" + i] === s ? "on" : ""}" data-k="${k}" data-p="${i}" data-s="${s}">${e} ${l}</button>`).join("")}</div>`;
     });
@@ -59,7 +61,7 @@ function render() {
 }
 
 (async () => {
-  const refs = await F.connect($("app"), [["w", "wfh", "app/days"]], d => { D = (d.w && d.w.days) || {}; ready = true; render(); });
+  const refs = await F.connect($("app"), [["w", "wfh", "app/days"], ["c", "creche", "app/days"]], d => { D = (d.w && d.w.days) || {}; C = (d.c && d.c.days) || {}; ready = true; render(); });
   if (refs) ref = refs.w;
 })();
 </script>
