@@ -38,7 +38,7 @@
     if ("FIREBASE_CONFIG" in window) return Promise.resolve(window.FIREBASE_CONFIG);
     const here = document.currentScript || [...document.scripts].find(s => /store\.js/.test(s.src));
     const base = here ? here.src.replace(/store\.js.*$/, "") : "js/";
-    return loadScript(base + "firebase-config.js?v=10").then(() => window.FIREBASE_CONFIG, () => null);
+    return loadScript(base + "firebase-config.js?v=11").then(() => window.FIREBASE_CONFIG, () => null);
   }
   const configReady = loadConfig();
 

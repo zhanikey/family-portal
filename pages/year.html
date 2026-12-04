@@ -2,9 +2,9 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Year plan</title>
-<link rel="stylesheet" href="../css/family.css?v=10">
-<script src="../js/store.js?v=10"></script>
-<script src="../js/family.js?v=10"></script>
+<link rel="stylesheet" href="../css/family.css?v=11">
+<script src="../js/store.js?v=11"></script>
+<script src="../js/family.js?v=11"></script>
 <style>
 .nav{display:flex;gap:8px;align-items:center;margin-bottom:12px}
 .nav .mid{flex:1;text-align:center}
@@ -113,12 +113,13 @@ function render() {
   if (UI.edit) h += form(UI.edit === "new" ? null : E.find(x => x.id === UI.edit));
   else h += `<div class="row"><button class="pri" id="addnew">➕ Add a trip, visit or big event</button></div>`;
   const up = E.filter(e => e.end >= todayIso).sort((x, y) => x.start < y.start ? -1 : 1);
-  h += `<h2>📌 Coming up</h2>` + (up.length ? up.map(e => `<div class="card ev"><span class="dot k-${e.kind}"></span><div class="tx"><b>${KINDS[e.kind][0]} ${F.esc(e.title)}</b><span class="mu">${F.esc(when(e))}${e.note ? " · " + F.esc(e.note) : ""}</span>${e.kind === "closed" ? closedNote(e) : ""}</div><button class="sm" data-ed="${e.id}">Edit</button></div>`).join("") : `<p class="mu">Nothing planned yet.</p>`);
+  h += `<h2>📌 Coming up</h2>` + (up.length ? up.map(e => `<div class="card ev"><span class="dot k-${e.kind}"></span><div class="tx"><b>${KINDS[e.kind][0]} ${F.esc(e.title)}</b><span class="mu">${F.esc(when(e))}${e.note ? " · " + F.esc(e.note) : ""}</span>${e.kind === "closed" ? closedNote(e) : ""}</div>${e.kind === "trip" ? `<a class="sm" href="../index.html#trips" target="_top" data-plan="${e.id}" style="text-decoration:none"><button class="sm" tabindex="-1">🧳 Plan</button></a>` : ""}<button class="sm" data-ed="${e.id}">Edit</button></div>`).join("") : `<p class="mu">Nothing planned yet.</p>`);
   el.innerHTML = h;
   $("prev").onclick = () => { off--; render(); };
   $("next").onclick = () => { off++; render(); };
   const n0 = $("now"); if (n0) n0.onclick = () => { off = 0; render(); };
   const an = $("addnew"); if (an) an.onclick = () => { UI.edit = "new"; render(); $("ft").focus(); };
+  el.querySelectorAll("[data-plan]").forEach(a => a.onclick = () => { try { localStorage.setItem("fp_trip", a.dataset.plan); } catch (e) {} });
   el.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => { UI.edit = b.dataset.ed; render(); $("ft").scrollIntoView({ block: "center" }); });
   if (UI.edit) {
     $("fsave").onclick = submit;
