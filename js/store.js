@@ -38,7 +38,7 @@
     if ("FIREBASE_CONFIG" in window) return Promise.resolve(window.FIREBASE_CONFIG);
     const here = document.currentScript || [...document.scripts].find(s => /store\.js/.test(s.src));
     const base = here ? here.src.replace(/store\.js.*$/, "") : "js/";
-    return loadScript(base + "firebase-config.js?v=14").then(() => window.FIREBASE_CONFIG, () => null);
+    return loadScript(base + "firebase-config.js?v=15").then(() => window.FIREBASE_CONFIG, () => null);
   }
   const configReady = loadConfig();
 
@@ -106,5 +106,14 @@
     return cfg ? openFirestore(cfg, namespace) : openLocal(namespace);
   }
 
-  window.FamilyStore = { open, familyCode };
+  // Google sign-in, used by the locked Finance tab. Resolves to null without a Firebase config.
+  async function account() {
+    const cfg = await configReady;
+    if (!cfg) return null;
+    const fs = await firestore(cfg);
+    if (!firebase.auth) await loadScript(SDK + "firebase-auth-compat.js");
+    return { auth: firebase.auth(), fs, firebase, code: familyCode() };
+  }
+
+  window.FamilyStore = { open, familyCode, account };
 })();
