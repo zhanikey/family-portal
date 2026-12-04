@@ -147,8 +147,8 @@ const mo=$("more");if(mo)mo.onclick=more;const fi=$("fin");if(fi)fi.onclick=done
  $("f").onchange=e=>e.target.files[0]&&upload(e.target.files[0])}
 (async()=>{
  const t=setTimeout(()=>{if(!loaded.m||!loaded.s)$("app").innerHTML='<p class="mu">Couldn’t load the saved data. Try reloading the page.</p>'},10000);
- try{db=await FamilyStore.open("movie-night")}catch(e){}
- if(!db){$("app").innerHTML='<p class="mu">Couldn’t open storage on this device. Check that the browser allows site data.</p>';return}
+ let why="";try{db=await FamilyStore.open("movie-night")}catch(e){why=e.message||String(e)}
+ if(!db){$("app").innerHTML='<p class="mu">Couldn’t open saved data. '+esc(why||"Check that the browser allows site data.")+'</p>';return}
  mref=db.doc("app/movies");sref=db.doc("app/state");
  mref.onSnapshot(s=>{movies=(s.exists&&s.data().items)||[];loaded.m=true;clearTimeout(t);render()});
  sref.onSnapshot(s=>{if(s.exists){const d=s.data();S=JSON.parse(JSON.stringify({turn:d.turn||0,picks:d.picks||[],watched:d.watched||[],history:d.history||[],current:d.current||null}))}loaded.s=true;render()});

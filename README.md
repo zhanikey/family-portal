@@ -15,7 +15,10 @@ Each tab loads in its own frame, so pages keep their own styles and scripts.
 
 ## Saved data
 
-Pages save through `js/store.js`. Right now it stores data in the browser
-(localStorage), so each phone keeps its own copy. To share data between
-devices, swap `FamilyStore.open()` for a hosted database such as Firebase;
-the pages don't need to change.
+Pages save through `js/store.js`.
+
+- With `FIREBASE_CONFIG` left as `null` in `js/firebase-config.js`, data stays in each browser.
+- With a Firebase config pasted there, data goes to Firestore under `families/<family code>/`,
+  shared by every phone that has opened `https://zhanikey.github.io/family-portal/?family=<code>` once.
+  Keep the family code private: it is the key to your data. `firestore.rules` holds the
+  security rules to paste into the Firebase console.

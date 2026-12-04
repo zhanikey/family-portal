@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Only someone who knows the long family code can read or write its data.
+    // "get" (not "list") means nobody can browse for codes.
+    match /families/{code}/{rest=**} {
+      allow get, create, update: if code.size() >= 20;
+    }
+  }
+}

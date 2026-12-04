@@ -1,45 +1,87 @@
 /*
  * FamilyStore: a tiny document store used by the portal's pages.
  *
- * It mirrors the small slice of the Firestore API the pages use:
  *   const db = await FamilyStore.open("movie-night");
  *   const ref = db.doc("app/state");
  *   ref.set(obj)                -> Promise
  *   ref.onSnapshot(snap => ...) -> snap.exists, snap.data()
  *
- * This version keeps data in the browser's localStorage, so it lives on
- * one device only. To share data between phones, swap the body of
- * open() for a Firebase/Firestore connection; the pages need no change.
+ * If js/firebase-config.js sets FIREBASE_CONFIG, data lives in Firestore
+ * under families/<family code>/..., shared by every phone that has opened
+ * the family link (…/?family=<code>) once. Otherwise it stays in this
+ * browser's localStorage.
  */
 (function () {
-  const listeners = new Map(); // storageKey -> Set<fn>
+  const SDK = "https://www.gstatic.com/firebasejs/13.4.0/";
+  const FAMILY_KEY = "fp_family";
 
-  function snap(raw) {
-    let data = null;
-    try { data = raw ? JSON.parse(raw) : null; } catch (e) { data = null; }
-    return { exists: data !== null, data: () => data };
+  // Pick up ?family=CODE from this page or the portal page, and remember it.
+  function familyCode() {
+    for (const w of [window, window.parent]) {
+      try {
+        const c = new URLSearchParams(w.location.search).get("family");
+        if (c) { localStorage.setItem(FAMILY_KEY, c); break; }
+      } catch (e) {}
+    }
+    return localStorage.getItem(FAMILY_KEY);
   }
 
-  function emit(k, raw) {
-    (listeners.get(k) || []).forEach(fn => { try { fn(snap(raw)); } catch (e) { console.error(e); } });
+  function loadScript(src) {
+    return new Promise((ok, fail) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = ok; s.onerror = () => fail(new Error("Couldn't load " + src));
+      document.head.appendChild(s);
+    });
   }
 
-  // Changes made in another tab of the same browser.
+  function loadConfig() {
+    if ("FIREBASE_CONFIG" in window) return Promise.resolve(window.FIREBASE_CONFIG);
+    const here = document.currentScript || [...document.scripts].find(s => /store\.js/.test(s.src));
+    const base = here ? here.src.replace(/store\.js.*$/, "") : "js/";
+    return loadScript(base + "firebase-config.js").then(() => window.FIREBASE_CONFIG, () => null);
+  }
+  const configReady = loadConfig();
+
+  // ---- Firestore backend ----
+  let fsPromise = null;
+  function firestore(cfg) {
+    if (!fsPromise) fsPromise = loadScript(SDK + "firebase-app-compat.js")
+      .then(() => loadScript(SDK + "firebase-firestore-compat.js"))
+      .then(() => { if (!firebase.apps.length) firebase.initializeApp(cfg); return firebase.firestore(); });
+    return fsPromise;
+  }
+
+  async function openFirestore(cfg, namespace) {
+    const code = familyCode();
+    if (!code) throw new Error("No family code on this phone yet. Open the family link once.");
+    const fs = await firestore(cfg);
+    return {
+      doc(path) {
+        const ref = fs.doc("families/" + code + "/" + namespace + "/" + path.replace(/\//g, "_"));
+        return {
+          set: obj => ref.set(JSON.parse(JSON.stringify(obj))),
+          onSnapshot: fn => ref.onSnapshot(s => fn({ exists: s.exists, data: () => s.data() }),
+                                           e => console.error("FamilyStore:", e))
+        };
+      }
+    };
+  }
+
+  // ---- localStorage backend ----
+  const listeners = new Map();
+  const snap = raw => { let d = null; try { d = raw ? JSON.parse(raw) : null; } catch (e) {} return { exists: d !== null, data: () => d }; };
+  const emit = (k, raw) => (listeners.get(k) || []).forEach(fn => { try { fn(snap(raw)); } catch (e) { console.error(e); } });
   window.addEventListener("storage", e => { if (e.key && listeners.has(e.key)) emit(e.key, e.newValue); });
 
-  function open(namespace) {
-    localStorage.setItem("__fp_probe", "1"); localStorage.removeItem("__fp_probe"); // throws if storage is blocked
-    return Promise.resolve({
+  function openLocal(namespace) {
+    localStorage.setItem("__fp_probe", "1"); localStorage.removeItem("__fp_probe");
+    return {
       doc(path) {
         const k = "fp:" + namespace + ":" + path;
         return {
           set(obj) {
-            try {
-              const raw = JSON.stringify(obj);
-              localStorage.setItem(k, raw);
-              emit(k, raw);
-              return Promise.resolve();
-            } catch (e) { return Promise.reject(e); }
+            try { const raw = JSON.stringify(obj); localStorage.setItem(k, raw); emit(k, raw); return Promise.resolve(); }
+            catch (e) { return Promise.reject(e); }
           },
           onSnapshot(fn) {
             if (!listeners.has(k)) listeners.set(k, new Set());
@@ -49,8 +91,13 @@
           }
         };
       }
-    });
+    };
   }
 
-  window.FamilyStore = { open };
+  async function open(namespace) {
+    const cfg = await configReady;
+    return cfg ? openFirestore(cfg, namespace) : openLocal(namespace);
+  }
+
+  window.FamilyStore = { open, familyCode };
 })();
