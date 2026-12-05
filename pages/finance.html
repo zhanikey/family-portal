@@ -3,9 +3,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Finance</title>
-<link rel="stylesheet" href="../css/family.css?v=21">
-<script src="../js/store.js?v=21"></script>
-<script src="../js/family.js?v=21"></script>
+<link rel="stylesheet" href="../css/family.css?v=22">
+<script src="../js/store.js?v=22"></script>
+<script src="../js/family.js?v=22"></script>
 <style>
 .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 14px}
 .tabs::-webkit-scrollbar{display:none}
@@ -114,15 +114,48 @@ async function connect() {
   $("app").innerHTML = '<p class="mu">Opening the books… 📒</p>';
   await F.ready; OWN = [...F.NAMES, "Joint"]; OEM = [...F.EM, "👨‍👩‍👧"];
   refs = await F.connect($("app"), [["acc", "finance", "app/accounts"], ["snap", "finance", "app/snapshots"], ["bud", "finance", "app/budget"]], d => {
-    ACC = (d.acc && d.acc.items) || [];
-    SNAP = ((d.snap && d.snap.items) || []).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+    RAW.acc = (d.acc && d.acc.items) || [];
+    RAW.snap = (d.snap && d.snap.items) || [];
     BUD = Object.assign({ income: [], cats: [], months: {} }, d.bud || {});
-    loaded = true;
-    (BUD.txYears || []).forEach(watchYear);
+    rebuild(); loaded = true;
+    watchYears();
     maybeRender();
   }) || {};
   refs.db = await FamilyStore.open("finance");
-  (BUD.txYears || []).forEach(watchYear);
+  // "Only me" accounts live under private/<your sign-in id>/finance, which the rules open to you alone.
+  pdb = await FamilyStore.open("private/" + user.uid + "/finance");
+  const watch = (name, path, put) => { prefs[name] = pdb.doc(path); prefs[name].onSnapshot(s => { put(s.exists ? s.data() : null); rebuild(); watchYears(); maybeRender(); }, privFail); };
+  watch("acc", "app/accounts", d => PRIV.acc = (d && d.items) || []);
+  watch("snap", "app/snapshots", d => PRIV.snap = (d && d.items) || []);
+  watch("meta", "app/meta", d => PRIV.meta = Object.assign({ rules: {}, holders: {}, years: [] }, d || {}));
+  watchYears();
+}
+
+// ---------- shared and private data ----------
+// RAW: what both of you see. PRIV: this person's "Only me" accounts, their balances, transactions and rules.
+const RAW = { acc: [], snap: [], tx: {} }, PRIV = { acc: [], snap: [], tx: {}, meta: { rules: {}, holders: {}, years: [] } };
+let pdb = null, privBlocked = false;
+const prefs = {}, PTXREF = {};
+function privFail(e) {
+  if (privBlocked) return;
+  privBlocked = true; maybeRender();
+}
+function rebuild() {
+  ACC = RAW.acc.concat(PRIV.acc.map(a => Object.assign({}, a, { priv: true })));
+  const by = {};
+  [...RAW.snap, ...PRIV.snap].forEach(s => { by[s.date] = Object.assign(by[s.date] || {}, s.bal); });
+  SNAP = Object.keys(by).sort().map(date => ({ date, bal: by[date] }));
+  new Set([...Object.keys(RAW.tx), ...Object.keys(PRIV.tx)]).forEach(y => {
+    TX[y] = [...(RAW.tx[y] || []), ...(PRIV.tx[y] || []).map(t => Object.assign({}, t, { priv: true }))].sort((p, q) => p.d < q.d ? 1 : -1);
+  });
+  txVersion++;
+}
+const watchYears = () => [...(BUD.txYears || []), ...(PRIV.meta.years || [])].forEach(watchYear);
+const privAcc = id => ACC.some(a => a.id === id && a.priv);
+const clean = o => { const c = Object.assign({}, o); delete c.priv; return c; };
+function needPriv() {
+  if (privBlocked) { alert("“Only me” needs the new Firestore rules. Publish firestore.rules in the Firebase console, then reload."); return false; }
+  return true;
 }
 // Don't wipe a half-filled form when the other phone saves.
 function maybeRender() {
@@ -130,8 +163,18 @@ function maybeRender() {
   if (!UI.edit && !UI.planEdit && !typing && UI.tab !== "update" && UI.tab !== "import") render();
 }
 const fail = e => alert("Couldn't save: " + (e.message || e));
-const saveAcc = () => refs.acc.set({ items: ACC }).catch(fail);
-const saveSnap = () => refs.snap.set({ items: SNAP }).catch(fail);
+function saveAcc() {
+  RAW.acc = ACC.filter(a => !a.priv).map(clean); PRIV.acc = ACC.filter(a => a.priv).map(clean);
+  return Promise.all([refs.acc.set({ items: RAW.acc }), pset(prefs.acc, { items: PRIV.acc })]).catch(fail);
+}
+function saveSnap() {
+  const part = p => SNAP.map(s => ({ date: s.date, bal: Object.fromEntries(Object.entries(s.bal).filter(([k]) => privAcc(k) === p)) })).filter(s => Object.keys(s.bal).length);
+  RAW.snap = part(false); PRIV.snap = part(true);
+  return Promise.all([refs.snap.set({ items: RAW.snap }), pset(prefs.snap, { items: PRIV.snap })]).catch(fail);
+}
+// Until the rules allow private data, keep everything shared and don't try to write the private side.
+const pset = (ref, obj) => privBlocked || !ref ? 0 : ref.set(obj);
+const savePMeta = () => Promise.resolve(pset(prefs.meta, PRIV.meta)).catch(fail);
 const saveBud = () => refs.bud.set(BUD).catch(fail);
 
 // ---------- numbers ----------
@@ -198,7 +241,7 @@ function accounts() {
     const list = ACC.filter(a => a.owner === o && !a.closed); if (!list.length) return;
     h += `<h2>${OEM[o]} ${F.esc(OWN[o])} · ${eur0(sum(s, a => a.owner === o))}</h2>`;
     list.forEach(a => {
-      h += UI.edit === a.id ? accForm(a) : `<div class="card acc"><div class="tx"><b>${F.esc(a.name)}</b><span class="mu">${TYPES[a.type] || ""}</span></div><div class="v"><b>${eur(val(s, a))}</b>${has(p, a) ? chg(val(s, a), val(p, a)) : ""}</div><button class="sm" data-ed="${a.id}">✏️</button></div>`;
+      h += UI.edit === a.id ? accForm(a) : `<div class="card acc"><div class="tx"><b>${a.priv ? "🔒 " : ""}${F.esc(a.name)}</b><span class="mu">${TYPES[a.type] || ""}${a.priv ? " · only you" : ""}</span></div><div class="v"><b>${eur(val(s, a))}</b>${has(p, a) ? chg(val(s, a), val(p, a)) : ""}</div><button class="sm" data-ed="${a.id}">✏️</button></div>`;
     });
   });
   const closed = ACC.filter(a => a.closed);
@@ -213,6 +256,7 @@ function accForm(a) {
     <div class="row"><input type="text" id="an" placeholder="e.g. Joint current account" value="${F.attr(a.name)}"></div>
     <div class="row"><select id="at">${Object.entries(TYPES).map(([k, l]) => `<option value="${k}" ${a.type === k ? "selected" : ""}>${l}</option>`).join("")}</select>
     <select id="ao">${OWN.map((o, i) => `<option value="${i}" ${a.owner === i ? "selected" : ""}>${OEM[i]} ${F.esc(o)}</option>`).join("")}</select></div>
+    <label class="row" style="gap:8px"><input type="checkbox" id="apriv" ${a.priv ? "checked" : ""}><span>🔒 Only me<br><span class="mu">Balances and transactions of this account are visible only to your Google account.</span></span></label>
     <div class="row"><button class="pri" id="asave">Save</button><button id="acancel">Cancel</button><span class="sp"></span>${a.id ? `<button id="aclose">${a.closed ? "Reopen" : "🗄️ Closed"}</button>` : ""}</div></div>`;
 }
 
@@ -327,11 +371,12 @@ const namedMove = t => {
   const o = ownerOf(t.k);
   if (o === 2 || !/Virement/i.test(t.b)) return null;
   const txt = (t.l + " " + t.r).toLowerCase(), has = n => n && n.length > 3 && txt.includes(n.toLowerCase());
-  if ([F.NAMES[o], ...((BUD.holders || {})[t.k] || [])].some(has)) return SAVE;
-  return F.NAMES.concat(...Object.values(BUD.holders || {})).some(has) ? MOVE : null;
+  const holders = Object.assign({}, BUD.holders, PRIV.meta.holders);
+  if ([F.NAMES[o], ...(holders[t.k] || [])].some(has)) return SAVE;
+  return F.NAMES.concat(...Object.values(holders)).some(has) ? MOVE : null;
 };
 const moveCat = t => moves().has(t.i) ? (UI.who === "all" || t.a < 0 ? MOVE : IN) : namedMove(t);
-const catFor = t => t.c || (BUD.rules || {})[mkey(t)] || moveCat(t) || (isIncome(t) ? IN : (BUD.map || {})[t.b] || BUD.sortId);
+const catFor = t => t.c || (t.priv && PRIV.meta.rules[mkey(t)]) || (BUD.rules || {})[mkey(t)] || moveCat(t) || (isIncome(t) ? IN : (BUD.map || {})[t.b] || BUD.sortId);
 const catName = id => id === IN ? "💰 Money in" : id === SKIP ? "🚫 Not spending" : id === MOVE ? "↔️ Between your accounts" : id === SAVE ? "📈 Saved or invested" : ((BUD.cats.find(c => c.id === id) || {}).name || SORT);
 const monthTx = m => (TX[m.slice(0, 4)] || []).filter(t => t.d.startsWith(m) && inView(t));
 const payer = t => (t.l || t.r).replace(/^vir(ement)?\s+((inst|sepa)\s+)?/i, "").replace(/^(de\s+)?(madame|monsieur|mme|mr|m)\s+/i, "");
@@ -339,12 +384,18 @@ const short = d => new Date(d + "T12:00").toLocaleDateString(undefined, { day: "
 
 const TXREADY = {};
 function watchYear(y) {
-  if (!refs.db) return Promise.resolve();
+  if (!refs.db || !pdb) return Promise.resolve();
   if (TXREADY[y]) return TXREADY[y];
-  TXREF[y] = refs.db.doc("tx/" + y);
-  return TXREADY[y] = new Promise(ok => TXREF[y].onSnapshot(s => { TX[y] = (s.exists && s.data() && s.data().items) || []; txVersion++; ok(); maybeRender(); }));
+  TXREF[y] = refs.db.doc("tx/" + y); PTXREF[y] = pdb.doc("tx/" + y);
+  const one = (ref, box) => new Promise(ok => ref.onSnapshot(s => { box[y] = (s.exists && s.data() && s.data().items) || []; rebuild(); ok(); maybeRender(); }, e => { privFail(e); ok(); }));
+  return TXREADY[y] = Promise.all([one(TXREF[y], RAW.tx), one(PTXREF[y], PRIV.tx)]);
 }
-const saveYear = y => TXREF[y].set({ items: TX[y] }).catch(fail);
+function saveYear(y) {
+  const all = (TX[y] || []).map(clean);
+  RAW.tx[y] = all.filter(t => !privAcc(t.k)); PRIV.tx[y] = all.filter(t => privAcc(t.k));
+  if (PRIV.tx[y].length && !PRIV.meta.years.includes(y)) { PRIV.meta.years = PRIV.meta.years.concat(y).sort(); savePMeta(); }
+  return Promise.all([TXREF[y].set({ items: RAW.tx[y] }), pset(PTXREF[y], { items: PRIV.tx[y] })]).catch(fail);
+}
 
 function parseCSV(text) {
   const sep = (text.split("\n")[0].match(/;/g) || []).length >= (text.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
@@ -484,7 +535,9 @@ function pendingCard() {
 }
 async function savePending(k) {
   const list = UI.pending.list, holder = UI.pending.holder; UI.pending = null;
-  if (holder.length) BUD.holders = Object.assign({}, BUD.holders, { [k]: holder });
+  if (privAcc(k) && !needPriv()) return;
+  if (holder.length && privAcc(k)) { PRIV.meta.holders = Object.assign({}, PRIV.meta.holders, { [k]: holder }); savePMeta(); }
+  else if (holder.length) BUD.holders = Object.assign({}, BUD.holders, { [k]: holder });
   list.forEach(t => t.k = k);
   BUD.map = BUD.map || {}; BUD.rules = BUD.rules || {};
   const ensure = name => {
@@ -646,10 +699,18 @@ function render() {
   if ($("asave")) {
     $("asave").onclick = () => {
       const name = $("an").value.trim(); if (!name) return alert("Give the account a name.");
-      const v = { name, type: $("at").value, owner: Number($("ao").value) };
+      const v = { name, type: $("at").value, owner: Number($("ao").value), priv: $("apriv").checked };
+      const before = UI.edit === "new" ? null : ACC.find(a => a.id === UI.edit), moved = before && !!before.priv !== v.priv;
+      if ((v.priv || moved) && !needPriv()) return;
       if (UI.edit === "new") ACC = ACC.concat(Object.assign({ id: uid() }, v));
       else ACC = ACC.map(a => a.id === UI.edit ? Object.assign({}, a, v) : a);
-      UI.edit = null; saveAcc(); render();
+      saveAcc();
+      if (moved) { // move its balances, transactions and holder name to the other side
+        const h = (v.priv ? BUD.holders : PRIV.meta.holders) || {}, id = before.id;
+        if (h[id]) { const to = v.priv ? "priv" : "bud", hv = h[id]; delete h[id]; if (to === "priv") PRIV.meta.holders = Object.assign({}, PRIV.meta.holders, { [id]: hv }); else BUD.holders = Object.assign({}, BUD.holders, { [id]: hv }); saveBud(); savePMeta(); }
+        saveSnap(); Object.keys(TX).forEach(saveYear);
+      }
+      UI.edit = null; render();
     };
     $("acancel").onclick = () => { UI.edit = null; render(); };
     const ac = $("aclose"); if (ac) ac.onclick = () => { ACC = ACC.map(a => a.id === UI.edit ? Object.assign({}, a, { closed: !a.closed }) : a); UI.edit = null; saveAcc(); render(); };
@@ -695,7 +756,8 @@ function render() {
     const y = s.dataset.txc.slice(0, 4), t = (TX[y] || []).find(x => x.i === s.dataset.txc); if (!t) return;
     const to = s.value, who = t.l || t.r;
     if (confirm(`Put everything from “${who}” in ${catName(to)}?\n\nOK = always, from now on and in past months.\nCancel = only this one.`)) {
-      BUD.rules = Object.assign({}, BUD.rules, { [mkey(t)]: to });
+      if (t.priv) { PRIV.meta.rules = Object.assign({}, PRIV.meta.rules, { [mkey(t)]: to }); savePMeta(); }
+      else BUD.rules = Object.assign({}, BUD.rules, { [mkey(t)]: to });
       Object.keys(TX).forEach(yy => { let ch = false; TX[yy].forEach(x => { if (x.c && mkey(x) === mkey(t)) { delete x.c; ch = true; } }); if (ch) saveYear(yy); });
       saveBud();
     } else { t.c = to; saveYear(y); }
