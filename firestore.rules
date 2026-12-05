@@ -14,7 +14,13 @@ service cloud.firestore {
     // Everything else: only someone who knows the long family code can read or write.
     // "get" (not "list") means nobody can browse for codes.
     match /families/{code}/{ns}/{doc} {
-      allow get, create, update: if code.size() >= 20 && !(ns in ['finance', 'finance-access']);
+      allow get, create, update: if code.size() >= 20 && !(ns in ['finance', 'finance-access', 'private']);
+    }
+
+    // "Only me" finance data: one person's own accounts, readable and writable by that Google account alone.
+    match /families/{code}/private/{uid}/finance/{doc} {
+      allow get, create, update: if code.size() >= 20 && request.auth != null && request.auth.uid == uid
+        && financeMember(code);
     }
 
     // Finance data: family code AND a listed Google account.

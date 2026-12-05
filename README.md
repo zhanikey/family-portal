@@ -38,3 +38,6 @@ No balances or emails live in this repo. One-time setup in the Firebase console:
 3. Firestore → Rules → paste `firestore.rules` and publish.
 
 Then open the Money tab, sign in, tap "Lock it to me", and add the other person's email under 🔑 Access.
+
+An account marked **🔒 Only me** keeps its balances and transactions under
+`families/<code>/private/<sign-in id>/finance/`, which the rules open to that Google account alone.

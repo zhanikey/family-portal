@@ -38,7 +38,7 @@
     if ("FIREBASE_CONFIG" in window) return Promise.resolve(window.FIREBASE_CONFIG);
     const here = document.currentScript || [...document.scripts].find(s => /store\.js/.test(s.src));
     const base = here ? here.src.replace(/store\.js.*$/, "") : "js/";
-    return loadScript(base + "firebase-config.js?v=20").then(() => window.FIREBASE_CONFIG, () => null);
+    return loadScript(base + "firebase-config.js?v=22").then(() => window.FIREBASE_CONFIG, () => null);
   }
   const configReady = loadConfig();
 
@@ -67,8 +67,8 @@
         return {
           // Stored as one JSON string: Firestore can't hold arrays inside arrays.
           set: obj => ref.set({ json: JSON.stringify(obj) }),
-          onSnapshot: fn => ref.onSnapshot(s => fn({ exists: s.exists, data: () => unpack(s.data()) }),
-                                           e => console.error("FamilyStore:", e))
+          onSnapshot: (fn, onErr) => ref.onSnapshot(s => fn({ exists: s.exists, data: () => unpack(s.data()) }),
+                                           e => { console.error("FamilyStore:", e); if (onErr) onErr(e); })
         };
       }
     };
