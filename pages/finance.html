@@ -3,9 +3,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Finance</title>
-<link rel="stylesheet" href="../css/family.css?v=18">
-<script src="../js/store.js?v=18"></script>
-<script src="../js/family.js?v=18"></script>
+<link rel="stylesheet" href="../css/family.css?v=19">
+<script src="../js/store.js?v=19"></script>
+<script src="../js/family.js?v=19"></script>
 <style>
 .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 14px}
 .tabs::-webkit-scrollbar{display:none}
@@ -33,6 +33,10 @@ textarea{width:100%;min-height:120px;font-size:13px;font-family:ui-monospace,Men
 .chart svg{display:block;width:100%;height:auto;touch-action:pan-y}
 .tip{position:absolute;top:0;pointer-events:none;background:var(--card);border:2px solid var(--ln);border-radius:10px;padding:4px 8px;font-size:13px;white-space:nowrap;transform:translateX(-50%);display:none}
 .tip b{display:block;font-size:15px}
+.filebtn{font-size:13px;padding:5px 9px;border-radius:10px;border:2px solid var(--ln);background:var(--card);cursor:pointer}
+.tx{border-top:1px solid var(--ln);padding:8px 0 6px;font-size:14px}
+.tx b{font-size:14px}
+.tx select{width:100%;font-size:14px;padding:5px 8px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 td,th{padding:6px 4px;border-bottom:1px solid var(--ln);text-align:right}
 td:first-child,th:first-child{text-align:left}
@@ -114,10 +118,16 @@ async function connect() {
     SNAP = ((d.snap && d.snap.items) || []).slice().sort((a, b) => a.date < b.date ? -1 : 1);
     BUD = Object.assign({ income: [], cats: [], months: {} }, d.bud || {});
     loaded = true;
-    // Don't wipe a half-filled form when the other phone saves.
-    const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-    if (!UI.edit && !UI.planEdit && !typing && UI.tab !== "update" && UI.tab !== "import") render();
+    (BUD.txYears || []).forEach(watchYear);
+    maybeRender();
   }) || {};
+  refs.db = await FamilyStore.open("finance");
+  (BUD.txYears || []).forEach(watchYear);
+}
+// Don't wipe a half-filled form when the other phone saves.
+function maybeRender() {
+  const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (!UI.edit && !UI.planEdit && !typing && UI.tab !== "update" && UI.tab !== "import") render();
 }
 const fail = e => alert("Couldn't save: " + (e.message || e));
 const saveAcc = () => refs.acc.set({ items: ACC }).catch(fail);
@@ -270,31 +280,190 @@ function doImport() {
 }
 
 const DEFAULT_CATS = ["🏠 Rent or mortgage", "🛒 Groceries", "🧸 Childcare", "⚡ Bills & phone", "🚇 Transport", "🍽️ Eating out", "🎉 Fun & gifts", "✈️ Travel", "📈 Saving & investing"];
+
+// ---------- bank transactions ----------
+// Stored per year in finance/tx/<year> as { items: [{ i, d, a, l, r, b, c? }] }:
+// id, date, amount, merchant (bank's suggestion), raw label, bank category "parent / sub", own category.
+const TX = {}, TXREF = {};
+const SORT = "❓ To sort", IN = "_in", SKIP = "_skip";
+// The bank's own categories (as in French bank exports) -> a budget category.
+const BANK_MAP = [
+  [/Alimentation/i, "🛒 Groceries"], [/Restaurant/i, "🍽️ Eating out"], [/Crèche|nounou|Education/i, "🧸 Childcare"],
+  [/Abonnements|Téléphonie|Multimedia/i, "⚡ Bills & phone"], [/Santé|Médecin|Pharmacie/i, "🩺 Health"],
+  [/Vêtements|Bien-être|Equipements sportifs/i, "👕 Clothes & care"], [/Mobilier|Bricolage|Electronique|Logement/i, "🏠 Home"],
+  [/Livres|jouets/i, "🛍️ Shopping"], [/Divertissement|Loisirs/i, "🎉 Fun & gifts"],
+  [/Voyages.*(Hébergement|Location|longue)/i, "✈️ Travel"], [/Taxis|Transports quotidiens|Auto & Moto/i, "🚇 Transport"],
+  [/Non catégorisé|Virements émis/i, SORT], [/Vie quotidienne/i, "🛍️ Shopping"]
+];
+const bankCatName = b => (BANK_MAP.find(([re]) => re.test(b)) || [0, "🧾 Other"])[1];
+const plain = s => String(s || "").replace(/^[^\p{L}\p{N}]+/u, "").trim().toLowerCase();
+const mkey = t => plain(t.l || t.r);
+const isIncome = t => t.a > 0 && /Virements reçus|Virement reçu/i.test(t.b);
+const catFor = t => t.c || (BUD.rules || {})[mkey(t)] || (isIncome(t) ? IN : (BUD.map || {})[t.b] || BUD.sortId);
+const catName = id => id === IN ? "💰 Money in" : id === SKIP ? "🚫 Not spending" : ((BUD.cats.find(c => c.id === id) || {}).name || SORT);
+const monthTx = m => (TX[m.slice(0, 4)] || []).filter(t => t.d.startsWith(m));
+const payer = t => (t.l || t.r).replace(/^vir(ement)?\s+((inst|sepa)\s+)?/i, "").replace(/^(madame|monsieur|mme|mr|m)\s+/i, "");
+const short = d => new Date(d + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+const TXREADY = {};
+function watchYear(y) {
+  if (!refs.db) return Promise.resolve();
+  if (TXREADY[y]) return TXREADY[y];
+  TXREF[y] = refs.db.doc("tx/" + y);
+  return TXREADY[y] = new Promise(ok => TXREF[y].onSnapshot(s => { TX[y] = (s.exists && s.data() && s.data().items) || []; ok(); maybeRender(); }));
+}
+const saveYear = y => TXREF[y].set({ items: TX[y] }).catch(fail);
+
+function parseCSV(text) {
+  const sep = (text.split("\n")[0].match(/;/g) || []).length >= (text.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(f); f = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
+    else f += ch;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+function readBank(text) {
+  const rows = parseCSV(text.replace(/^﻿/, ""));
+  const H = rows[0].map(h => h.trim().toLowerCase());
+  const col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
+  const cD = col("date opération", "dateop", "date"), cL = col("libellé", "label"), cS = col("libellé suggéré", "supplierfound"),
+        cC = col("catégorie", "category"), cP = col("catégorie parente", "categoryparent"), cA = col("montant", "amount", "solde");
+  if (cD < 0 || cL < 0 || cA < 0) throw new Error("This doesn't look like a bank export with date, label and amount columns.");
+  const seen = {}, out = [];
+  rows.slice(1).forEach(r => {
+    let d = (r[cD] || "").trim(); const m = d.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (m) d = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; // French exports are day/month/year
+    const a = num(r[cA]); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(a)) return;
+    const raw = (r[cL] || "").replace(/\s+/g, " ").trim();
+    const k = d + "|" + a + "|" + raw; seen[k] = (seen[k] || 0) + 1;
+    out.push({ i: k + "|" + seen[k], d, a: r2(a), l: cS >= 0 ? (r[cS] || "").trim() : "", r: raw,
+               b: [cP >= 0 ? r[cP] : "", cC >= 0 ? r[cC] : ""].map(x => (x || "").trim()).filter(Boolean).join(" / ") });
+  });
+  return out;
+}
+async function importBank(file) {
+  let list;
+  try { list = readBank(await file.text()); } catch (e) { return alert(e.message || e); }
+  if (!list.length) return alert("No transactions found in that file.");
+  BUD.map = BUD.map || {}; BUD.rules = BUD.rules || {};
+  const ensure = name => {
+    let c = BUD.cats.find(x => plain(x.name) === plain(name));
+    if (!c) { c = { id: uid(), name, amount: 0 }; BUD.cats = BUD.cats.concat(c); }
+    return c.id;
+  };
+  BUD.sortId = ensure(SORT);
+  list.forEach(t => { if (t.b && !BUD.map[t.b]) BUD.map[t.b] = ensure(bankCatName(t.b)); });
+  const years = [...new Set(list.map(t => t.d.slice(0, 4)))];
+  let added = 0;
+  BUD.txYears = [...new Set((BUD.txYears || []).concat(years))].sort();
+  const bud = BUD; await saveBud(); BUD = bud;
+  for (const y of years) {
+    await watchYear(y);
+    const have = new Map((TX[y] || []).map(t => [t.i, t]));
+    list.filter(t => t.d.startsWith(y)).forEach(t => { if (!have.has(t.i)) { have.set(t.i, t); added++; } });
+    TX[y] = [...have.values()].sort((p, q) => p.d < q.d ? 1 : -1);
+    await saveYear(y);
+  }
+  UI.month = list.map(t => t.d).sort().pop().slice(0, 7); UI.view = "month";
+  UI.flash = `Imported ${added} new transaction${added === 1 ? "" : "s"} (${list.length - added} already there).`;
+  render();
+}
+
+function spendByCat(txs) {
+  const by = {};
+  txs.forEach(t => { const c = catFor(t); if (c === IN || c === SKIP) return; by[c] = r2((by[c] || 0) - t.a); });
+  return by;
+}
+function txList(txs) {
+  const opts = id => [...BUD.cats.map(c => [c.id, c.name]), [IN, "💰 Money in"], [SKIP, "🚫 Not spending"]]
+    .map(([v, n]) => `<option value="${v}" ${v === id ? "selected" : ""}>${F.esc(n)}</option>`).join("");
+  return txs.map(t => `<div class="tx"><div class="row" style="margin:0"><span class="sp"><b>${F.esc(t.l || t.r)}</b><br><span class="mu">${short(t.d)}${t.l ? " · " + F.esc(t.r) : ""}</span></span><b class="${t.a > 0 ? "up" : ""}">${t.a > 0 ? "+" : ""}${eur(t.a)}</b></div>
+    <div class="row" style="margin:4px 0 0"><select data-txc="${F.attr(t.i)}">${opts(catFor(t))}</select></div></div>`).join("");
+}
+
 function budget() {
   const m = UI.month, mo = BUD.months[m] || { spent: {}, got: {} };
   const label = new Date(m + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const txs = monthTx(m), bank = txs.length > 0;
   const inPlan = r2(BUD.income.reduce((t, x) => t + (x.amount || 0), 0)), outPlan = r2(BUD.cats.reduce((t, x) => t + (x.amount || 0), 0));
-  const inGot = r2(BUD.income.reduce((t, x) => t + (num(mo.got[x.id]) || 0), 0)), outSpent = r2(BUD.cats.reduce((t, x) => t + (num(mo.spent[x.id]) || 0), 0));
-  let h = `<div class="row" style="margin:0 0 10px"><button class="sm" id="mprev">◀</button><b class="sp" style="text-align:center">${F.esc(label)}</b><button class="sm" id="mnext">▶</button></div>`;
-  if (!BUD.cats.length && !BUD.income.length && !UI.planEdit) return h + `<div class="card"><b>No plan yet</b><p class="mu">Set what comes in each month and how much you mean to spend per category. Then each month, note what you actually spent.</p><div class="row"><button class="pri" id="starter">Start with usual categories</button><button id="pedit">Start empty</button></div></div>`;
+  let h = `<div class="row" style="margin:0 0 10px"><button class="sm ${UI.view !== "year" ? "on" : ""}" id="vmonth">Month</button><button class="sm ${UI.view === "year" ? "on" : ""}" id="vyear">Year</button><span class="sp"></span><label class="filebtn">📥 Bank export<input type="file" id="bankfile" accept=".csv,text/csv" hidden></label></div>`;
+  if (UI.flash) h += `<p class="mu">✅ ${F.esc(UI.flash)}</p>`, UI.flash = "";
+  if (UI.view === "year" && !UI.planEdit) return h + yearView();
+  h += `<div class="row" style="margin:0 0 10px"><button class="sm" id="mprev">◀</button><b class="sp" style="text-align:center">${F.esc(label)}</b><button class="sm" id="mnext">▶</button></div>`;
+  if (!BUD.cats.length && !BUD.income.length && !UI.planEdit) return h + `<div class="card"><b>No plan yet</b><p class="mu">Import your bank's CSV export with 📥 above, and the spending sorts itself into categories. Or set a plan by hand and note what you spent each month.</p><div class="row"><button class="pri" id="starter">Start with usual categories</button><button id="pedit">Start empty</button></div></div>`;
   if (UI.planEdit) return h + planForm(UI.draft || BUD);
-  h += `<div class="stats"><div>💰 In<b>${eur0(inGot || inPlan)}</b><span class="mu">plan ${eur0(inPlan)}</span></div><div>💸 Spent<b>${eur0(outSpent)}</b><span class="mu">plan ${eur0(outPlan)}</span></div><div>🫙 Left<b>${eur0(r2((inGot || inPlan) - outSpent))}</b><span class="mu">plan ${eur0(r2(inPlan - outPlan))}</span></div></div>`;
-  if (BUD.income.length) {
-    h += `<h2>💰 Came in</h2><div class="card">`;
-    BUD.income.forEach(x => h += `<div class="row"><span class="sp">${F.esc(x.name)} <span class="mu">plan ${eur0(x.amount || 0)}</span></span><input class="amt m" type="number" inputmode="decimal" step="0.01" placeholder="${x.amount || ""}" data-got="${x.id}" value="${mo.got[x.id] ?? ""}"></div>`);
+  const by = bank ? spendByCat(txs) : null;
+  const inGot = bank ? r2(txs.filter(t => catFor(t) === IN).reduce((s, t) => s + t.a, 0)) : r2(BUD.income.reduce((t, x) => t + (num(mo.got[x.id]) || 0), 0));
+  const outSpent = bank ? r2(Object.values(by).reduce((s, v) => s + v, 0)) : r2(BUD.cats.reduce((t, x) => t + (num(mo.spent[x.id]) || 0), 0));
+  h += `<div class="stats"><div>💰 In<b>${eur0(inGot || (bank ? 0 : inPlan))}</b><span class="mu">plan ${eur0(inPlan)}</span></div><div>💸 Spent<b>${eur0(outSpent)}</b><span class="mu">plan ${eur0(outPlan)}</span></div><div>🫙 Left<b>${eur0(r2((inGot || (bank ? 0 : inPlan)) - outSpent))}</b><span class="mu">plan ${eur0(r2(inPlan - outPlan))}</span></div></div>`;
+  if (bank) {
+    h += `<p class="mu">From the bank: ${txs.length} transactions. Tap a category to see them or move one.</p>`;
+    const ins = txs.filter(t => catFor(t) === IN), who = {};
+    // Group "Madame A B", "B A" and "A B O" together under the first spelling seen.
+    const names = {};
+    ins.forEach(t => { const p = payer(t), k = p.toLowerCase().split(/\s+/).filter(w => w.length > 1).sort().join(" "); names[k] = names[k] || p; who[names[k]] = r2((who[names[k]] || 0) + t.a); });
+    h += `<h2>💰 Came in</h2><div class="card">${Object.keys(who).length ? Object.entries(who).sort((a, b) => b[1] - a[1]).map(([p, v]) => `<div class="row" style="margin:4px 0"><span class="sp">${F.esc(p)}</span><b>${eur0(v)}</b></div>`).join("") : `<p class="mu" style="margin:0">Nothing came in this month.</p>`}
+      <div class="row"><button class="sm" data-open="${IN}">${UI.open === IN ? "▾" : "▸"} Transactions</button></div>${UI.open === IN ? txList(ins) : ""}</div>`;
+    h += `<h2>💸 Spent</h2><div class="card">`;
+    const ids = BUD.cats.map(c => c.id).filter(id => by[id] || BUD.cats.find(c => c.id === id).amount)
+      .sort((a, b) => (b === BUD.sortId) - (a === BUD.sortId) || (by[b] || 0) - (by[a] || 0));
+    ids.forEach(id => {
+      const c = BUD.cats.find(x => x.id === id), sp = by[id] || 0, plan = c.amount || 0, over = plan && sp > plan;
+      const list = txs.filter(t => catFor(t) === id);
+      h += `<div style="margin:4px 0 12px"><div class="row" style="margin:0"><button class="sm" data-open="${id}">${UI.open === id ? "▾" : "▸"}</button><span class="sp">${F.esc(c.name)} <span class="mu">${list.length}</span><br><span class="mu">${plan ? over ? `⚠️ ${eur0(r2(sp - plan))} over ${eur0(plan)}` : `${eur0(r2(plan - sp))} left of ${eur0(plan)}` : "no plan"}</span></span><b>${eur(sp)}</b></div>${plan ? `<div class="bar"><i class="${over ? "over" : ""}" style="width:${Math.min(100, Math.max(0, sp / plan * 100))}%"></i></div>` : ""}${UI.open === id ? txList(list) : ""}</div>`;
+    });
+    const skipped = txs.filter(t => catFor(t) === SKIP);
+    if (skipped.length) h += `<div class="row"><button class="sm" data-open="${SKIP}">${UI.open === SKIP ? "▾" : "▸"}</button><span class="sp mu">🚫 Not counted as spending (${skipped.length})</span></div>${UI.open === SKIP ? txList(skipped) : ""}`;
+    h += `</div>`;
+  } else {
+    if (BUD.income.length) {
+      h += `<h2>💰 Came in</h2><div class="card">`;
+      BUD.income.forEach(x => h += `<div class="row"><span class="sp">${F.esc(x.name)} <span class="mu">plan ${eur0(x.amount || 0)}</span></span><input class="amt m" type="number" inputmode="decimal" step="0.01" placeholder="${x.amount || ""}" data-got="${x.id}" value="${mo.got[x.id] ?? ""}"></div>`);
+      h += `</div>`;
+    }
+    h += `<h2>💸 Spent</h2><div class="card">`;
+    BUD.cats.forEach(x => {
+      const sp = num(mo.spent[x.id]) || 0, plan = x.amount || 0, over = plan && sp > plan;
+      h += `<div style="margin:4px 0 12px"><div class="row" style="margin:0"><span class="sp">${F.esc(x.name)}<br><span class="mu">${over ? `⚠️ ${eur0(r2(sp - plan))} over` : `${eur0(r2(plan - sp))} left of ${eur0(plan)}`}</span></span><input class="amt m" type="number" inputmode="decimal" step="0.01" placeholder="0" data-spent="${x.id}" value="${mo.spent[x.id] ?? ""}"></div><div class="bar"><i class="${over ? "over" : ""}" style="width:${plan ? Math.min(100, sp / plan * 100) : 0}%"></i></div></div>`;
+    });
     h += `</div>`;
   }
-  h += `<h2>💸 Spent</h2><div class="card">`;
-  BUD.cats.forEach(x => {
-    const sp = num(mo.spent[x.id]) || 0, plan = x.amount || 0, over = plan && sp > plan;
-    h += `<div style="margin:4px 0 12px"><div class="row" style="margin:0"><span class="sp">${F.esc(x.name)}<br><span class="mu">${over ? `⚠️ ${eur0(r2(sp - plan))} over` : `${eur0(r2(plan - sp))} left of ${eur0(plan)}`}</span></span><input class="amt m" type="number" inputmode="decimal" step="0.01" placeholder="0" data-spent="${x.id}" value="${mo.spent[x.id] ?? ""}"></div><div class="bar"><i class="${over ? "over" : ""}" style="width:${plan ? Math.min(100, sp / plan * 100) : 0}%"></i></div></div>`;
-  });
-  h += `</div><div class="row"><button id="pedit">✏️ Change the monthly plan</button></div>`;
+  h += `<div class="row"><button id="pedit">✏️ Change the monthly plan</button></div>`;
   return h;
+}
+
+// Months with bank data, newest first, and the average spend per category over full months.
+const bankMonths = () => [...new Set(Object.values(TX).flat().map(t => t.d.slice(0, 7)))].sort().reverse();
+function averages(n) {
+  const cur = monthKey(new Date()), months = bankMonths().filter(m => m < cur).slice(0, n), avg = {};
+  months.forEach(m => Object.entries(spendByCat(monthTx(m))).forEach(([c, v]) => avg[c] = (avg[c] || 0) + v / months.length));
+  return { months, avg };
+}
+function yearView() {
+  const y = UI.month.slice(0, 4), txs = TX[y] || [];
+  let h = `<div class="row" style="margin:0 0 10px"><button class="sm" id="yprev">◀</button><b class="sp" style="text-align:center">${y}</b><button class="sm" id="ynext">▶</button></div>`;
+  if (!txs.length) return h + `<p class="mu">No bank transactions for ${y}. Import your bank's CSV export with 📥 above.</p>`;
+  const months = [...new Set(txs.map(t => t.d.slice(0, 7)))].sort(), by = spendByCat(txs);
+  const inc = r2(txs.filter(t => catFor(t) === IN).reduce((s, t) => s + t.a, 0)), out = r2(Object.values(by).reduce((s, v) => s + v, 0));
+  h += `<div class="stats"><div>💰 In<b>${eur0(inc)}</b></div><div>💸 Spent<b>${eur0(out)}</b></div><div>🫙 Left<b>${eur0(r2(inc - out))}</b></div></div>
+    <p class="mu">${months.length} month${months.length === 1 ? "" : "s"} of bank data. "Per month" is the average.</p>
+    <div class="card"><table><tr><th>Category</th><th>Total</th><th>Per month</th><th>Plan</th></tr>`;
+  Object.entries(by).sort((a, b) => b[1] - a[1]).forEach(([id, v]) => {
+    const c = BUD.cats.find(x => x.id === id) || {};
+    h += `<tr><td>${F.esc(catName(id))}</td><td>${eur0(v)}</td><td>${eur0(r2(v / months.length))}</td><td>${c.amount ? eur0(c.amount) : "–"}</td></tr>`;
+  });
+  return h + `<tr><th>Total</th><th>${eur0(out)}</th><th>${eur0(r2(out / months.length))}</th><th>${eur0(r2(BUD.cats.reduce((t, x) => t + (x.amount || 0), 0)))}</th></tr></table></div>`;
 }
 function planForm(P) {
   const line = (x, kind) => `<div class="row" data-line="${kind}" data-id="${x.id}"><input type="text" value="${F.attr(x.name)}" placeholder="Name"><input class="amt m" type="number" inputmode="decimal" step="0.01" value="${x.amount || ""}" placeholder="€ / month"><button class="sm" data-rmline>✕</button></div>`;
-  return `<div class="card"><b>✏️ Monthly plan</b><h2>💰 Money in</h2><div id="lin">${P.income.map(x => line(x, "in")).join("")}</div><div class="row"><button class="sm" id="addin">➕ Income</button></div>
+  const av = bankMonths().length ? `<p class="mu" style="margin:4px 0 0">Not sure? <button class="sm" id="pavg">Fill in from the last 3 months</button></p>` : "";
+  return `<div class="card"><b>✏️ Monthly plan</b>${av}<h2>💰 Money in</h2><div id="lin">${P.income.map(x => line(x, "in")).join("")}</div><div class="row"><button class="sm" id="addin">➕ Income</button></div>
     <h2>💸 Spending per category</h2><div id="lout">${P.cats.map(x => line(x, "out")).join("")}</div><div class="row"><button class="sm" id="addout">➕ Category</button></div>
     <div class="row" style="margin-top:16px"><button class="pri" id="psave">Save plan</button><button id="pcancel">Cancel</button></div></div>`;
 }
@@ -366,6 +535,25 @@ function render() {
     saveBud();
   });
   edited("data-spent", "spent"); edited("data-got", "got");
+  if ($("bankfile")) $("bankfile").onchange = e => { const f = e.target.files[0]; if (f) importBank(f); };
+  if ($("vmonth")) { $("vmonth").onclick = () => { UI.view = "month"; render(); }; $("vyear").onclick = () => { UI.view = "year"; render(); }; }
+  const shiftY = n => { UI.month = (Number(UI.month.slice(0, 4)) + n) + UI.month.slice(4); render(); };
+  if ($("yprev")) { $("yprev").onclick = () => shiftY(-1); $("ynext").onclick = () => shiftY(1); }
+  el.querySelectorAll("[data-open]").forEach(b => b.onclick = () => { UI.open = UI.open === b.dataset.open ? null : b.dataset.open; render(); });
+  el.querySelectorAll("[data-txc]").forEach(s => s.onchange = () => {
+    const y = s.dataset.txc.slice(0, 4), t = (TX[y] || []).find(x => x.i === s.dataset.txc); if (!t) return;
+    const to = s.value, who = t.l || t.r;
+    if (confirm(`Put everything from “${who}” in ${catName(to)}?\n\nOK = always, from now on and in past months.\nCancel = only this one.`)) {
+      BUD.rules = Object.assign({}, BUD.rules, { [mkey(t)]: to });
+      Object.keys(TX).forEach(yy => { let ch = false; TX[yy].forEach(x => { if (x.c && mkey(x) === mkey(t)) { delete x.c; ch = true; } }); if (ch) saveYear(yy); });
+      saveBud();
+    } else { t.c = to; saveYear(y); }
+    s.blur(); render();
+  });
+  if ($("pavg")) $("pavg").onclick = () => {
+    const { avg } = averages(3);
+    el.querySelectorAll('#lout [data-line]').forEach(r => { const v = avg[r.dataset.id]; if (v > 0) r.querySelectorAll("input")[1].value = Math.round(v); });
+  };
   if (UI.planEdit && $("psave")) {
     const addLine = (box, kind) => { box.insertAdjacentHTML("beforeend", `<div class="row" data-line="${kind}" data-id="${uid()}"><input type="text" placeholder="Name"><input class="amt m" type="number" inputmode="decimal" step="0.01" placeholder="€ / month"><button class="sm" data-rmline>✕</button></div>`); bindRm(); box.lastElementChild.querySelector("input").focus(); };
     const bindRm = () => el.querySelectorAll("[data-rmline]").forEach(b => b.onclick = () => b.parentElement.remove());
