@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Finance</title>
+<link rel="stylesheet" href="../css/family.css?v=18">
+<script src="../js/store.js?v=18"></script>
+<script src="../js/family.js?v=18"></script>
+<style>
+.tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 14px}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:none}
+.hero{font-size:32px;font-weight:800;margin:2px 0}
+.up{color:var(--ok);font-weight:700}.down{color:#e03131;font-weight:700}
+body.hide .m{filter:blur(8px)}
+.acc{display:flex;gap:10px;align-items:center}
+.acc .tx{flex:1;min-width:0}
+.acc .tx b{display:block;word-break:break-word;font-size:16px}
+.acc .v{text-align:right;white-space:nowrap}
+.acc .v b{display:block;font-size:17px}
+.stats{flex-wrap:wrap}
+.stats div{min-width:30%}
+.stats b{font-size:18px}
+.stats .up,.stats .down{font-size:12px;display:block}
+select,input[type=number],input[type=date],input[type=email],textarea{font:inherit;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:8px 10px;min-width:0}
+input[type=email]{flex:1}
+input.amt{width:130px;text-align:right}
+textarea{width:100%;min-height:120px;font-size:13px;font-family:ui-monospace,Menlo,monospace}
+.bar{height:8px;border-radius:4px;background:var(--ln);overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;border-radius:4px;background:var(--ac)}
+.bar i.over{background:#e03131}
+.chart{position:relative}
+.chart svg{display:block;width:100%;height:auto;touch-action:pan-y}
+.tip{position:absolute;top:0;pointer-events:none;background:var(--card);border:2px solid var(--ln);border-radius:10px;padding:4px 8px;font-size:13px;white-space:nowrap;transform:translateX(-50%);display:none}
+.tip b{display:block;font-size:15px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--ln);text-align:right}
+td:first-child,th:first-child{text-align:left}
+th{color:var(--mu);font-weight:600}
+</style>
+</head><body><main>
+<h1>💶 Money</h1>
+<p class="tag">Net worth, accounts and the family budget. Locked to your two Google accounts.</p>
+<div id="app"><p class="mu">Checking the lock… 🔒</p></div>
+</main>
+<script>
+const F = Family, $ = id => document.getElementById(id);
+let OWN = [...F.NAMES, "Joint"], OEM = [...F.EM, "👨‍👩‍👧"];
+const TYPES = { checking: "🏦 Checking", savings: "🐷 Savings", investing: "📈 Investing", retirement: "🏖️ Retirement" };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const r2 = n => Math.round(n * 100) / 100;
+const eur = n => `<span class="m">${n.toLocaleString(undefined, { style: "currency", currency: "EUR" })}</span>`;
+const eur0 = n => `<span class="m">${n.toLocaleString(undefined, { style: "currency", currency: "EUR", maximumFractionDigits: 0 })}</span>`;
+const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + eur(Math.abs(n));
+const pct = (now, before) => before ? Math.round((now - before) / Math.abs(before) * 100) + "%" : "";
+const chg = (now, before) => before === undefined ? "" : `<span class="${now >= before ? "up" : "down"}">${now >= before ? "▲" : "▼"} ${signed(r2(now - before))}${before ? " · " + pct(now, before) : ""}</span>`;
+const dateLabel = d => new Date(d + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const monthKey = d => F.iso(d).slice(0, 7);
+const num = s => { // "€ 1,234.56", "(676.00)", "1 234,56" -> number
+  s = String(s || "").replace(/[€\s  ]/g, "");
+  if (!s) return NaN;
+  const neg = /^\(.*\)$/.test(s) || s.startsWith("-");
+  s = s.replace(/[()\-+]/g, "");
+  if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, "").replace(",", "."); else s = s.replace(/,/g, "");
+  const n = parseFloat(s); return isNaN(n) ? NaN : neg ? -n : n;
+};
+
+let A = null;           // { auth, fs, firebase, code }
+let user = null, members = [], refs = {};
+let ACC = [], SNAP = [], BUD = { income: [], cats: [], months: {} }, loaded = false;
+const UI = { tab: "overview", edit: null, snapDate: null, month: monthKey(new Date()), planEdit: false };
+try { if (localStorage.getItem("fin_hide") === "1") document.body.classList.add("hide"); } catch (e) {}
+
+// ---------- the lock ----------
+function lockScreen(msg, button) {
+  $("app").innerHTML = `<div class="card"><p style="font-size:20px;font-weight:800;margin:0 0 6px">🔒 Locked</p><p class="mu" style="margin:0">${msg}</p><div class="row">${button || ""}</div></div>`;
+}
+async function signIn() {
+  const p = new A.firebase.auth.GoogleAuthProvider();
+  p.setCustomParameters({ prompt: "select_account" });
+  try { await A.auth.signInWithPopup(p); }
+  catch (e) {
+    if (/popup-blocked|operation-not-supported|web-storage/.test(e.code || "")) {
+      lockScreen("Your browser blocked the sign-in window here. Open this tab on its own page and sign in there.", `<a href="finance.html" target="_top"><button class="pri">Open on its own page</button></a>`);
+    } else if (!/popup-closed|cancelled-popup/.test(e.code || "")) alert("Couldn't sign in: " + (e.message || e));
+  }
+}
+const accessRef = () => A.fs.doc(`families/${A.code}/finance-access/members`);
+
+async function checkAccess() {
+  if (!user) return lockScreen("Sign in with the Google account you use for the family. Only accounts on the family's list can see this tab.", `<button class="pri" id="go">Sign in with Google</button>`), ($("go").onclick = signIn);
+  const email = user.email || "";
+  let snap;
+  try { snap = await accessRef().get(); }
+  catch (e) {
+    if (e.code !== "permission-denied") return lockScreen("Couldn't reach the database. Check the connection and reload.");
+    lockScreen(`${F.esc(email)} isn't on the list for this tab. Ask whoever set it up to add this email under 🔑 Access.`, `<button id="out">Use another account</button>`);
+    return $("out").onclick = () => A.auth.signOut();
+  }
+  if (!snap.exists) {
+    lockScreen(`Nobody has claimed this tab yet. Lock it to <b>${F.esc(email)}</b>? You can add your partner's Google email right after.`, `<button class="pri" id="claim">🔒 Lock it to me</button><button id="out">Use another account</button>`);
+    $("claim").onclick = async () => { try { await accessRef().set({ emails: [email] }); checkAccess(); } catch (e) { alert("Couldn't lock it: " + (e.message || e)); } };
+    return $("out").onclick = () => A.auth.signOut();
+  }
+  members = snap.data().emails || [];
+  accessRef().onSnapshot(s => { if (s.exists) { members = s.data().emails || []; if (UI.tab === "access") render(); } }, () => {});
+  if (!refs.acc) await connect();
+}
+async function connect() {
+  $("app").innerHTML = '<p class="mu">Opening the books… 📒</p>';
+  await F.ready; OWN = [...F.NAMES, "Joint"]; OEM = [...F.EM, "👨‍👩‍👧"];
+  refs = await F.connect($("app"), [["acc", "finance", "app/accounts"], ["snap", "finance", "app/snapshots"], ["bud", "finance", "app/budget"]], d => {
+    ACC = (d.acc && d.acc.items) || [];
+    SNAP = ((d.snap && d.snap.items) || []).slice().sort((a, b) => a.date < b.date ? -1 : 1);
+    BUD = Object.assign({ income: [], cats: [], months: {} }, d.bud || {});
+    loaded = true;
+    // Don't wipe a half-filled form when the other phone saves.
+    const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if (!UI.edit && !UI.planEdit && !typing && UI.tab !== "update" && UI.tab !== "import") render();
+  }) || {};
+}
+const fail = e => alert("Couldn't save: " + (e.message || e));
+const saveAcc = () => refs.acc.set({ items: ACC }).catch(fail);
+const saveSnap = () => refs.snap.set({ items: SNAP }).catch(fail);
+const saveBud = () => refs.bud.set(BUD).catch(fail);
+
+// ---------- numbers ----------
+const latest = () => SNAP[SNAP.length - 1], previous = () => SNAP[SNAP.length - 2];
+const val = (s, a) => s && s.bal && typeof s.bal[a.id] === "number" ? s.bal[a.id] : 0;
+const has = (s, a) => s && s.bal && typeof s.bal[a.id] === "number";
+const sum = (s, pick) => s ? r2(ACC.filter(a => (pick ? pick(a) : true)).reduce((t, a) => t + val(s, a), 0)) : 0;
+
+// ---------- chart: one series, net worth over time ----------
+function chart() {
+  if (SNAP.length < 2) return `<p class="mu">The net worth chart appears once there are two updates.</p>`;
+  const pts = SNAP.map(s => ({ d: s.date, v: sum(s) }));
+  const W = 520, H = 200, L = 8, R = 8, T = 18, B = 26;
+  const t0 = +new Date(pts[0].d), t1 = +new Date(pts[pts.length - 1].d);
+  let lo = Math.min(...pts.map(p => p.v)), hi = Math.max(...pts.map(p => p.v));
+  const pad = (hi - lo) * 0.15 || hi * 0.05 || 1; lo -= pad; hi += pad;
+  const x = t => L + (W - L - R) * ((+new Date(t) - t0) / ((t1 - t0) || 1));
+  const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const grid = [0, 0.5, 1].map(f => { const v = lo + (hi - lo) * f; return `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--ln)" stroke-width="1"/>`; }).join("");
+  const path = pts.map((p, i) => (i ? "L" : "M") + x(p.d).toFixed(1) + " " + y(p.v).toFixed(1)).join(" ");
+  const dots = pts.map(p => `<circle cx="${x(p.d)}" cy="${y(p.v)}" r="4" fill="var(--ac)" stroke="var(--card)" stroke-width="2"/>`).join("");
+  const lab = (p, anchor) => `<text x="${x(p.d)}" y="${H - 6}" font-size="12" fill="var(--mu)" text-anchor="${anchor}">${F.esc(dateLabel(p.d))}</text>`;
+  return `<div class="card chart" id="ch"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Net worth over time">${grid}<path d="${path}" fill="none" stroke="var(--ac)" stroke-width="2" stroke-linejoin="round"/>${dots}
+    <line id="cx" x1="0" x2="0" y1="${T - 8}" y2="${H - B}" stroke="var(--mu)" stroke-width="1" visibility="hidden"/>${lab(pts[0], "start")}${lab(pts[pts.length - 1], "end")}</svg><div class="tip" id="tip"></div></div>`
+    + ((window.CH = { pts, W, L, R, t0, t1 }), "");
+}
+function bindChart() {
+  const box = $("ch"); if (!box) return;
+  const { pts, W, L, R, t0, t1 } = window.CH;
+  const svg = box.querySelector("svg"), tip = $("tip"), cx = $("cx");
+  const move = e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W;
+    const xs = pts.map(p => L + (W - L - R) * ((+new Date(p.d) - t0) / ((t1 - t0) || 1)));
+    let i = 0; xs.forEach((v, k) => { if (Math.abs(v - px) < Math.abs(xs[i] - px)) i = k; });
+    cx.setAttribute("x1", xs[i]); cx.setAttribute("x2", xs[i]); cx.setAttribute("visibility", "visible");
+    tip.style.display = "block"; tip.style.left = Math.min(Math.max(xs[i] / W * r.width, 70), r.width - 70) + "px";
+    tip.innerHTML = `${F.esc(dateLabel(pts[i].d))}<b>${eur0(pts[i].v)}</b>`;
+  };
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerdown", move);
+  svg.addEventListener("pointerleave", () => { tip.style.display = "none"; cx.setAttribute("visibility", "hidden"); });
+}
+
+// ---------- views ----------
+function overview() {
+  const s = latest(), p = previous();
+  if (!s) return `<div class="card"><b>No balances yet</b><p class="mu">Add your accounts and a first set of balances, or paste them from your spreadsheet.</p><div class="row"><button class="pri" data-go="import">📋 Paste from spreadsheet</button><button data-go="update">✏️ Enter by hand</button></div></div>`;
+  const tot = sum(s), ptot = p ? sum(p) : undefined;
+  let h = `<div class="card"><span class="mu">Net worth on ${F.esc(dateLabel(s.date))}</span><div class="hero">${eur(tot)}</div>${p ? chg(tot, ptot) + ` <span class="mu">since ${F.esc(dateLabel(p.date))}</span>` : ""}</div>`;
+  h += `<h2>👥 Whose</h2><div class="stats">` + [2, 0, 1].map(o => { const v = sum(s, a => a.owner === o); return `<div>${OEM[o]} ${F.esc(OWN[o])}<b>${eur0(v)}</b>${p ? chg(v, sum(p, a => a.owner === o)) : ""}</div>`; }).join("") + `</div>`;
+  h += `<h2>🧺 What kind</h2><div class="card">`;
+  Object.keys(TYPES).forEach(t => {
+    const v = sum(s, a => a.type === t); if (!v && !ACC.some(a => a.type === t)) return;
+    const share = tot ? Math.max(0, v / tot) : 0;
+    h += `<div style="margin:6px 0 10px"><div class="row" style="margin:0"><span>${TYPES[t]}</span><span class="sp"></span><b>${eur0(v)}</b><span class="mu" style="width:42px;text-align:right">${Math.round(share * 100)}%</span></div><div class="bar"><i style="width:${share * 100}%"></i></div></div>`;
+  });
+  h += `</div><h2>📈 Over time</h2>` + chart();
+  return h;
+}
+
+function accounts() {
+  const s = latest(), p = previous();
+  let h = s ? `<p class="mu">Balances on ${F.esc(dateLabel(s.date))}${p ? `, change since ${F.esc(dateLabel(p.date))}` : ""}.</p>` : "";
+  [2, 0, 1].forEach(o => {
+    const list = ACC.filter(a => a.owner === o && !a.closed); if (!list.length) return;
+    h += `<h2>${OEM[o]} ${F.esc(OWN[o])} · ${eur0(sum(s, a => a.owner === o))}</h2>`;
+    list.forEach(a => {
+      h += UI.edit === a.id ? accForm(a) : `<div class="card acc"><div class="tx"><b>${F.esc(a.name)}</b><span class="mu">${TYPES[a.type] || ""}</span></div><div class="v"><b>${eur(val(s, a))}</b>${has(p, a) ? chg(val(s, a), val(p, a)) : ""}</div><button class="sm" data-ed="${a.id}">✏️</button></div>`;
+    });
+  });
+  const closed = ACC.filter(a => a.closed);
+  if (closed.length) h += `<h2>🗄️ Closed</h2>` + closed.map(a => UI.edit === a.id ? accForm(a) : `<div class="card acc off"><div class="tx"><b>${F.esc(a.name)}</b></div><button class="sm" data-ed="${a.id}">✏️</button></div>`).join("");
+  h += UI.edit === "new" ? accForm(null) : `<div class="row"><button class="pri" id="addacc">➕ Add an account</button></div>`;
+  return h;
+}
+function accForm(a) {
+  a = a || { name: "", type: "checking", owner: 2 };
+  return `<div class="card"><b>${a.id ? "✏️ Edit account" : "➕ New account"}</b>
+    <div class="row"><input type="text" id="an" placeholder="e.g. Joint current account" value="${F.attr(a.name)}"></div>
+    <div class="row"><select id="at">${Object.entries(TYPES).map(([k, l]) => `<option value="${k}" ${a.type === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+    <select id="ao">${OWN.map((o, i) => `<option value="${i}" ${a.owner === i ? "selected" : ""}>${OEM[i]} ${F.esc(o)}</option>`).join("")}</select></div>
+    <div class="row"><button class="pri" id="asave">Save</button><button id="acancel">Cancel</button><span class="sp"></span>${a.id ? `<button id="aclose">${a.closed ? "Reopen" : "🗄️ Closed"}</button>` : ""}</div></div>`;
+}
+
+function update() {
+  const s = latest(), open = ACC.filter(a => !a.closed);
+  if (!open.length) return `<p class="mu">Add your accounts first, on the Accounts tab, or paste them from your spreadsheet.</p><div class="row"><button class="pri" data-go="import">📋 Paste from spreadsheet</button><button data-go="accounts">🏦 Accounts</button></div>`;
+  const editing = SNAP.find(x => x.date === UI.snapDate);
+  const base = editing || s;
+  let h = `<div class="card"><b>${editing ? "✏️ Fix the balances of " + F.esc(dateLabel(editing.date)) : "🧾 New balances"}</b>
+    <p class="mu" style="margin:4px 0 0">Prefilled with the last numbers, so change only what moved.</p>
+    <div class="row"><span class="mu">Date</span><input type="date" id="sd" value="${editing ? editing.date : F.iso(new Date())}"></div>`;
+  open.forEach(a => h += `<div class="row"><span class="sp">${OEM[a.owner]} ${F.esc(a.name)}</span><input class="amt m" type="number" inputmode="decimal" step="0.01" data-bal="${a.id}" value="${has(base, a) ? val(base, a) : ""}"></div>`);
+  h += `<div class="row"><button class="pri" id="ssave">Save balances</button>${editing ? `<button id="scancel">Cancel</button>` : ""}</div></div>`;
+  if (SNAP.length) {
+    h += `<h2>📚 History</h2><div class="card"><table><tr><th>Date</th><th>Net worth</th><th>Joint</th><th></th></tr>`;
+    SNAP.slice().reverse().forEach(x => h += `<tr><td>${F.esc(dateLabel(x.date))}</td><td>${eur0(sum(x))}</td><td>${eur0(sum(x, a => a.owner === 2))}</td><td><button class="sm" data-snap="${x.date}">✏️</button> <button class="sm" data-rmsnap="${x.date}">🗑️</button></td></tr>`);
+    h += `</table></div>`;
+  }
+  return h;
+}
+
+function importView() {
+  return `<div class="card"><b>📋 Paste from your spreadsheet</b>
+  <p class="mu">In Excel, select the rows (with or without the header) and copy, then paste here. Columns in this order: Account, Type, Joint/Personal, Date, Prev Balance, Current Balance. Anything after that is ignored.</p>
+  <textarea id="ptx" placeholder="Bank Joint	Current	Joint	1/1/2026	€ 100.00	€ 1,000.00"></textarea>
+  <div class="row"><span class="lbl">Personal is</span><select id="pown">${F.NAMES.map((n, i) => `<option value="${i}">${F.EM[i]} ${F.esc(n)}'s</option>`).join("")}</select></div>
+  <div class="row"><span class="lbl">Current on</span><input type="date" id="pdc"></div>
+  <div class="row"><span class="lbl">Previous on</span><input type="date" id="pdp"></div>
+  <p class="mu">Previous balances are saved as an earlier update, so you see the change. Leave its date empty to skip them.</p>
+  <div class="row"><button class="pri" id="pgo">Import</button></div><div id="pres"></div></div>`;
+}
+function parseRows(text) {
+  return text.split(/\r?\n/).map(l => l.split(l.includes("\t") ? "\t" : ";").map(x => x.trim()))
+    .filter(c => c.length >= 6 && c[0] && c[1] && !/^(account|total)$/i.test(c[0]) && !isNaN(num(c[5])));
+}
+const usDate = s => { const m = String(s).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ""; };
+function guessType(name, t) {
+  if (/\bPER\w*\b/i.test(name)) return "retirement";
+  if (/\b(PEA|CTO|PEE|assurance.?vie|AV)\b/i.test(name)) return "investing";
+  return /check|courant/i.test(t) ? "checking" : "savings";
+}
+function previewImport() {
+  const rows = parseRows($("ptx").value);
+  if (rows.length && !$("pdc").value) {
+    const d = usDate(rows[0][3]);
+    if (d) { $("pdc").value = d; const pd = new Date(d + "T12:00"); pd.setMonth(pd.getMonth() - 1); $("pdp").value = F.iso(pd); }
+  }
+  $("pres").innerHTML = rows.length ? `<p class="mu">${rows.length} account${rows.length === 1 ? "" : "s"} found, ${eur(r2(rows.reduce((t, c) => t + num(c[5]), 0)))} in total.</p>` : "";
+}
+function doImport() {
+  const rows = parseRows($("ptx").value), pown = Number($("pown").value), dc = $("pdc").value, dp = $("pdp").value;
+  if (!rows.length) return alert("I couldn't read any rows. Copy them straight from Excel, with the six columns in order.");
+  if (!dc) return alert("Pick the date of the current balances.");
+  if (dp && dp >= dc) return alert("The previous date has to be before the current one.");
+  const cur = {}, prev = {};
+  rows.forEach(c => {
+    let a = ACC.find(x => x.name.toLowerCase() === c[0].toLowerCase());
+    if (!a) { a = { id: uid(), name: c[0], type: guessType(c[0], c[1]), owner: /joint|commun/i.test(c[2]) ? 2 : pown }; ACC = ACC.concat(a); }
+    cur[a.id] = r2(num(c[5]));
+    if (!isNaN(num(c[4]))) prev[a.id] = r2(num(c[4]));
+  });
+  const put = (date, bal) => { const old = SNAP.find(x => x.date === date); SNAP = SNAP.filter(x => x.date !== date).concat({ date, bal: Object.assign({}, old ? old.bal : {}, bal) }).sort((a, b) => a.date < b.date ? -1 : 1); };
+  put(dc, cur); if (dp && Object.keys(prev).length) put(dp, prev);
+  // Save both from local copies: the first save's echo would otherwise reset SNAP.
+  const items = SNAP; saveAcc(); SNAP = items; saveSnap(); UI.tab = "overview"; render();
+}
+
+const DEFAULT_CATS = ["🏠 Rent or mortgage", "🛒 Groceries", "🧸 Childcare", "⚡ Bills & phone", "🚇 Transport", "🍽️ Eating out", "🎉 Fun & gifts", "✈️ Travel", "📈 Saving & investing"];
+function budget() {
+  const m = UI.month, mo = BUD.months[m] || { spent: {}, got: {} };
+  const label = new Date(m + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const inPlan = r2(BUD.income.reduce((t, x) => t + (x.amount || 0), 0)), outPlan = r2(BUD.cats.reduce((t, x) => t + (x.amount || 0), 0));
+  const inGot = r2(BUD.income.reduce((t, x) => t + (num(mo.got[x.id]) || 0), 0)), outSpent = r2(BUD.cats.reduce((t, x) => t + (num(mo.spent[x.id]) || 0), 0));
+  let h = `<div class="row" style="margin:0 0 10px"><button class="sm" id="mprev">◀</button><b class="sp" style="text-align:center">${F.esc(label)}</b><button class="sm" id="mnext">▶</button></div>`;
+  if (!BUD.cats.length && !BUD.income.length && !UI.planEdit) return h + `<div class="card"><b>No plan yet</b><p class="mu">Set what comes in each month and how much you mean to spend per category. Then each month, note what you actually spent.</p><div class="row"><button class="pri" id="starter">Start with usual categories</button><button id="pedit">Start empty</button></div></div>`;
+  if (UI.planEdit) return h + planForm(UI.draft || BUD);
+  h += `<div class="stats"><div>💰 In<b>${eur0(inGot || inPlan)}</b><span class="mu">plan ${eur0(inPlan)}</span></div><div>💸 Spent<b>${eur0(outSpent)}</b><span class="mu">plan ${eur0(outPlan)}</span></div><div>🫙 Left<b>${eur0(r2((inGot || inPlan) - outSpent))}</b><span class="mu">plan ${eur0(r2(inPlan - outPlan))}</span></div></div>`;
+  if (BUD.income.length) {
+    h += `<h2>💰 Came in</h2><div class="card">`;
+    BUD.income.forEach(x => h += `<div class="row"><span class="sp">${F.esc(x.name)} <span class="mu">plan ${eur0(x.amount || 0)}</span></span><input class="amt m" type="number" inputmode="decimal" step="0.01" placeholder="${x.amount || ""}" data-got="${x.id}" value="${mo.got[x.id] ?? ""}"></div>`);
+    h += `</div>`;
+  }
+  h += `<h2>💸 Spent</h2><div class="card">`;
+  BUD.cats.forEach(x => {
+    const sp = num(mo.spent[x.id]) || 0, plan = x.amount || 0, over = plan && sp > plan;
+    h += `<div style="margin:4px 0 12px"><div class="row" style="margin:0"><span class="sp">${F.esc(x.name)}<br><span class="mu">${over ? `⚠️ ${eur0(r2(sp - plan))} over` : `${eur0(r2(plan - sp))} left of ${eur0(plan)}`}</span></span><input class="amt m" type="number" inputmode="decimal" step="0.01" placeholder="0" data-spent="${x.id}" value="${mo.spent[x.id] ?? ""}"></div><div class="bar"><i class="${over ? "over" : ""}" style="width:${plan ? Math.min(100, sp / plan * 100) : 0}%"></i></div></div>`;
+  });
+  h += `</div><div class="row"><button id="pedit">✏️ Change the monthly plan</button></div>`;
+  return h;
+}
+function planForm(P) {
+  const line = (x, kind) => `<div class="row" data-line="${kind}" data-id="${x.id}"><input type="text" value="${F.attr(x.name)}" placeholder="Name"><input class="amt m" type="number" inputmode="decimal" step="0.01" value="${x.amount || ""}" placeholder="€ / month"><button class="sm" data-rmline>✕</button></div>`;
+  return `<div class="card"><b>✏️ Monthly plan</b><h2>💰 Money in</h2><div id="lin">${P.income.map(x => line(x, "in")).join("")}</div><div class="row"><button class="sm" id="addin">➕ Income</button></div>
+    <h2>💸 Spending per category</h2><div id="lout">${P.cats.map(x => line(x, "out")).join("")}</div><div class="row"><button class="sm" id="addout">➕ Category</button></div>
+    <div class="row" style="margin-top:16px"><button class="pri" id="psave">Save plan</button><button id="pcancel">Cancel</button></div></div>`;
+}
+
+function access() {
+  const me = user.email || "";
+  let h = `<div class="card"><b>🔑 Who can open this tab</b><p class="mu" style="margin:4px 0 0">Only these Google accounts, on a phone that also has the family link.</p>`;
+  members.forEach(e => h += `<div class="row"><span class="sp">${F.esc(e)}${e === me ? " <span class='mu'>(you)</span>" : ""}</span>${e === me ? "" : `<button class="sm" data-rmem="${F.attr(e)}">Remove</button>`}</div>`);
+  h += members.length < 4 ? `<div class="row"><input type="email" id="nm" placeholder="partner@gmail.com"><button class="pri" id="addm">Add</button></div>` : "";
+  h += `</div><div class="row"><span class="mu sp">Signed in as ${F.esc(me)}</span><button id="out">Sign out</button></div>`;
+  return h;
+}
+
+function render() {
+  if (!loaded || !user) return;
+  const el = $("app"), hide = document.body.classList.contains("hide");
+  const tabs = [["overview", "📊 Overview"], ["accounts", "🏦 Accounts"], ["update", "🧾 Update"], ["budget", "🗓️ Budget"], ["import", "📋 Paste"], ["access", "🔑 Access"]];
+  if (UI.tab !== "budget") UI.draft = null;
+  let h = `<div class="tabs">${tabs.map(([k, l]) => `<button class="sm ${UI.tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`).join("")}<button class="sm" id="hide">${hide ? "👁️ Show €" : "🙈 Hide €"}</button></div>`;
+  h += { overview, accounts, update, budget, import: importView, access }[UI.tab]();
+  el.innerHTML = h;
+
+  el.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { UI.tab = b.dataset.tab; UI.edit = null; UI.snapDate = null; UI.planEdit = false; UI.draft = null; render(); });
+  el.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { UI.tab = b.dataset.go; render(); });
+  $("hide").onclick = () => { document.body.classList.toggle("hide"); try { localStorage.setItem("fin_hide", document.body.classList.contains("hide") ? "1" : "0"); } catch (e) {} render(); };
+  bindChart();
+
+  // accounts
+  const aa = $("addacc"); if (aa) aa.onclick = () => { UI.edit = "new"; render(); $("an").focus(); };
+  el.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => { UI.edit = b.dataset.ed; render(); });
+  if ($("asave")) {
+    $("asave").onclick = () => {
+      const name = $("an").value.trim(); if (!name) return alert("Give the account a name.");
+      const v = { name, type: $("at").value, owner: Number($("ao").value) };
+      if (UI.edit === "new") ACC = ACC.concat(Object.assign({ id: uid() }, v));
+      else ACC = ACC.map(a => a.id === UI.edit ? Object.assign({}, a, v) : a);
+      UI.edit = null; saveAcc(); render();
+    };
+    $("acancel").onclick = () => { UI.edit = null; render(); };
+    const ac = $("aclose"); if (ac) ac.onclick = () => { ACC = ACC.map(a => a.id === UI.edit ? Object.assign({}, a, { closed: !a.closed }) : a); UI.edit = null; saveAcc(); render(); };
+  }
+
+  // balances
+  if ($("ssave")) $("ssave").onclick = () => {
+    const date = $("sd").value; if (!date) return alert("Pick a date.");
+    const bal = {}; let bad = false;
+    el.querySelectorAll("[data-bal]").forEach(i => { if (i.value === "") return; const n = num(i.value); if (isNaN(n)) bad = true; else bal[i.dataset.bal] = r2(n); });
+    if (bad) return alert("One of the amounts isn't a number.");
+    const old = SNAP.find(x => x.date === (UI.snapDate || date));
+    SNAP = SNAP.filter(x => x.date !== date && x.date !== UI.snapDate).concat({ date, bal: Object.assign({}, old ? old.bal : {}, bal) }).sort((a, b) => a.date < b.date ? -1 : 1);
+    UI.snapDate = null; saveSnap(); UI.tab = "overview"; render();
+  };
+  if ($("scancel")) $("scancel").onclick = () => { UI.snapDate = null; render(); };
+  el.querySelectorAll("[data-snap]").forEach(b => b.onclick = () => { UI.snapDate = b.dataset.snap; render(); window.scrollTo(0, 0); });
+  el.querySelectorAll("[data-rmsnap]").forEach(b => b.onclick = () => { if (confirm("Delete the balances of " + dateLabel(b.dataset.rmsnap) + "?")) { SNAP = SNAP.filter(x => x.date !== b.dataset.rmsnap); saveSnap(); } });
+
+  // import
+  if ($("ptx")) { $("ptx").oninput = previewImport; $("pgo").onclick = doImport; }
+
+  // budget
+  const shift = n => { const [y, mo] = UI.month.split("-").map(Number); UI.month = monthKey(new Date(y, mo - 1 + n, 1)); render(); };
+  if ($("mprev")) { $("mprev").onclick = () => shift(-1); $("mnext").onclick = () => shift(1); }
+  if ($("starter")) $("starter").onclick = () => { UI.draft = { cats: DEFAULT_CATS.map(name => ({ id: uid(), name, amount: 0 })), income: F.NAMES.map(n => ({ id: uid(), name: "💼 " + n + "'s pay", amount: 0 })) }; UI.planEdit = true; render(); };
+  if ($("pedit")) $("pedit").onclick = () => { UI.planEdit = true; render(); };
+  const edited = (attr, key) => el.querySelectorAll(`[${attr}]`).forEach(i => i.onchange = () => {
+    const mo = BUD.months[UI.month] = Object.assign({ spent: {}, got: {} }, BUD.months[UI.month]);
+    const id = i.getAttribute(attr), n = num(i.value);
+    if (i.value === "" || isNaN(n)) delete mo[key][id]; else mo[key][id] = r2(n);
+    saveBud();
+  });
+  edited("data-spent", "spent"); edited("data-got", "got");
+  if (UI.planEdit && $("psave")) {
+    const addLine = (box, kind) => { box.insertAdjacentHTML("beforeend", `<div class="row" data-line="${kind}" data-id="${uid()}"><input type="text" placeholder="Name"><input class="amt m" type="number" inputmode="decimal" step="0.01" placeholder="€ / month"><button class="sm" data-rmline>✕</button></div>`); bindRm(); box.lastElementChild.querySelector("input").focus(); };
+    const bindRm = () => el.querySelectorAll("[data-rmline]").forEach(b => b.onclick = () => b.parentElement.remove());
+    bindRm();
+    $("addin").onclick = () => addLine($("lin"), "in"); $("addout").onclick = () => addLine($("lout"), "out");
+    const read = box => [...box.querySelectorAll("[data-line]")].map(r => { const [n, a] = r.querySelectorAll("input"); return { id: r.dataset.id, name: n.value.trim(), amount: r2(num(a.value) || 0) }; }).filter(x => x.name);
+    $("psave").onclick = () => { BUD.income = read($("lin")); BUD.cats = read($("lout")); UI.planEdit = false; UI.draft = null; saveBud(); render(); };
+    $("pcancel").onclick = () => { UI.planEdit = false; UI.draft = null; render(); };
+  }
+
+  // access
+  if ($("addm")) $("addm").onclick = async () => {
+    const e = $("nm").value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return alert("That doesn't look like an email.");
+    if (members.includes(e)) return;
+    try { await accessRef().set({ emails: members.concat(e) }); } catch (x) { alert("Couldn't add: " + (x.message || x)); }
+  };
+  el.querySelectorAll("[data-rmem]").forEach(b => b.onclick = async () => {
+    if (!confirm("Remove " + b.dataset.rmem + "?")) return;
+    try { await accessRef().set({ emails: members.filter(x => x !== b.dataset.rmem) }); } catch (x) { alert("Couldn't remove: " + (x.message || x)); }
+  });
+  if ($("out")) $("out").onclick = () => A.auth.signOut();
+}
+
+(async () => {
+  try { A = await FamilyStore.account(); } catch (e) { return lockScreen("Couldn't load the sign-in. Check the connection and reload."); }
+  if (!A) return lockScreen("This tab needs the shared family database, which isn't set up on this copy of the site.");
+  if (!A.code) return lockScreen("Open the family link on this phone once first, then come back to this tab.");
+  // After signing out, reload so no figures or live listeners stay on the page.
+  A.auth.onAuthStateChanged(u => { if (user && !u) return location.reload(); user = u; checkAccess(); });
+})();
+</script>
+</body></html>

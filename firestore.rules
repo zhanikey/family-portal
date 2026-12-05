@@ -1,0 +1,37 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Finance is locked to Google accounts listed in families/<code>/finance-access/members
+    // (field "emails"). The list lives in the database, not in this public repo.
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function financeMember(code) {
+      return signedIn() && request.auth.token.email in
+        get(/databases/$(database)/documents/families/$(code)/finance-access/members).data.emails;
+    }
+
+    // Everything else: only someone who knows the long family code can read or write.
+    // "get" (not "list") means nobody can browse for codes.
+    match /families/{code}/{ns}/{doc} {
+      allow get, create, update: if code.size() >= 20 && !(ns in ['finance', 'finance-access']);
+    }
+
+    // Finance data: family code AND a listed Google account.
+    match /families/{code}/finance/{doc} {
+      allow get, create, update: if code.size() >= 20 && financeMember(code);
+    }
+
+    // Who may open Finance. The first person to sign in claims it (with only their own email),
+    // then members can add or remove others but never remove themselves.
+    match /families/{code}/finance-access/members {
+      allow get: if code.size() >= 20 && signedIn()
+        && (resource == null || request.auth.token.email in resource.data.emails);
+      allow create: if code.size() >= 20 && signedIn()
+        && request.resource.data.emails == [request.auth.token.email];
+      allow update: if code.size() >= 20 && financeMember(code)
+        && request.auth.token.email in request.resource.data.emails
+        && request.resource.data.emails.size() <= 4;
+    }
+  }
+}

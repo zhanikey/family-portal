@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Family</title>
+<link rel="stylesheet" href="../css/family.css?v=18">
+<script src="../js/store.js?v=18"></script>
+<script src="../js/family.js?v=18"></script>
+<style>
+.em{width:56px;flex:none;text-align:center}
+</style>
+</head><body><main>
+<h1>⚙️ Family</h1>
+<p class="tag">Names used across the tabs. They're saved in your family's private data, not in the website's code.</p>
+<div id="app"><p class="mu">Loading…</p></div>
+</main>
+<script>
+const F = Family, $ = id => document.getElementById(id);
+const field = (id, v, ph, cls) => `<input type="text" id="${id}" class="${cls || ""}" value="${F.attr(v)}" placeholder="${F.attr(ph)}">`;
+
+function render() {
+  const s = F.current();
+  $("app").innerHTML = `<div class="card">
+    ${s.parents.map((p, i) => `<div class="row"><span class="lbl">Parent ${i + 1}</span>${field("e" + i, p.em, "🙂", "em")}${field("n" + i, p.name, "Name")}</div>`).join("")}
+    <div class="row"><span class="lbl">Child</span>${field("ke", s.kid.em, "🧸", "em")}${field("kn", s.kid.name, "Name")}</div>
+    <div class="row"><button class="pri" id="save">Save</button><span class="mu" id="msg"></span></div></div>`;
+  $("save").onclick = () => {
+    const v = id => $(id).value.trim();
+    const next = { parents: [0, 1].map(i => ({ name: v("n" + i), em: v("e" + i) })), kid: { name: v("kn"), em: v("ke") } };
+    $("msg").textContent = "Saving…";
+    F.saveSettings(next).then(() => $("msg").textContent = "✓ Saved", e => $("msg").textContent = "Couldn't save: " + (e.message || e));
+  };
+}
+F.ready.then(render);
+</script>
+</body></html>

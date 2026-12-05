@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Year plan</title>
+<link rel="stylesheet" href="../css/family.css?v=18">
+<script src="../js/store.js?v=18"></script>
+<script src="../js/family.js?v=18"></script>
+<style>
+.nav{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.nav .mid{flex:1;text-align:center}
+.mo{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--ln)}
+.mo .ml{width:64px;flex:none;font-size:14px;font-weight:700}
+.mo .ml small{display:block;font-weight:400;color:var(--mu);font-size:11px}
+.trk{position:relative;flex:1;height:30px;background:var(--card);border:1px solid var(--ln);border-radius:8px;overflow:hidden}
+.trk .td{position:absolute;top:0;bottom:0;width:2px;background:var(--ac)}
+.bar{position:absolute;top:3px;bottom:3px;border-radius:6px;font-size:11px;line-height:24px;padding:0 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;cursor:pointer;border:0;font-weight:700}
+.bar.ap{opacity:.75;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.28) 0 6px,transparent 6px 12px)}
+.free{font-size:15px;color:var(--ok);font-weight:800;width:16px;flex:none;text-align:center}
+.ev .tx b{display:block}
+.k-trip{background:#e8590c}.k-guests{background:#1c7ed6}.k-event{background:#ae3ec9}.k-closed{background:#868e96}
+.warn{color:#e8590c;font-weight:700}
+.leg{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--mu);margin:8px 0 4px}
+.leg i{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-1px;margin-right:4px}
+.ev{display:flex;gap:10px;align-items:center}
+.ev .tx{flex:1;min-width:0}
+.ev .dot{width:12px;height:12px;border-radius:4px;flex:none}
+.x{border:0;background:none;color:var(--mu);font-size:18px;padding:2px 6px}
+select,input[type=date]{font:inherit;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:8px 10px;min-width:0}
+input[type=date]{flex:1}
+label.ck{display:flex;gap:6px;align-items:center;font-size:14px}
+</style>
+</head><body><main>
+<h1>🗓️ Year plan</h1>
+<p class="tag">Trips, guests and big things, to see when you're at home and when there's room for a holiday.</p>
+<div id="app"><p class="mu">Unfolding the calendar… 🗺️</p></div>
+</main>
+<script>
+const F = Family, $ = id => document.getElementById(id);
+const KINDS = { trip: ["✈️", "Away from home"], guests: ["🏠", "Guests staying"], event: ["⭐", "Big event"], closed: ["🔒", "Creche closed"] };
+let ref, E = [], ready = false, off = 0;
+const UI = { edit: null }; // id of the event being edited, "new", or null
+
+const save = () => ref.set({ events: E }).catch(e => alert("Couldn't save: " + (e.message || e)));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const pd = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const MON = { month: "short" };
+function when(e) {
+  const a = pd(e.start), b = pd(e.end);
+  if (e.approx) {
+    const ma = a.toLocaleDateString(undefined, { month: "long", year: "numeric" }), mb = b.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    return "around " + (ma === mb ? ma : a.toLocaleDateString(undefined, MON) + " – " + mb);
+  }
+  const o = { day: "numeric", month: "short" };
+  return a.toLocaleDateString(undefined, o) + (e.end !== e.start ? " – " + b.toLocaleDateString(undefined, Object.assign({ year: "numeric" }, o)) : ", " + a.getFullYear());
+}
+
+// For a creche closure: is it covered by a trip, or does it still need a plan?
+function closedNote(e) {
+  let need = 0, d = pd(e.start);
+  for (; F.iso(d) <= e.end; d = F.addDays(d, 1)) {
+    const k = F.iso(d), wd = d.getDay();
+    if (wd === 0 || wd === 6) continue;
+    if (!E.some(t => t.kind === "trip" && t.start <= k && t.end >= k)) need++;
+  }
+  return need ? `<br><span class="warn">⚠️ ${need} weekday${need === 1 ? "" : "s"} to cover: plan time off or childcare</span>` : `<br><span class="mu" style="color:var(--ok)">✓ You're away then</span>`;
+}
+
+function form(e) {
+  const v = e || { title: "", kind: "trip", start: "", end: "", approx: false, note: "" };
+  return `<div class="card"><b>${e ? "✏️ Edit" : "➕ Add something"}</b>
+  <div class="row"><input type="text" id="ft" placeholder="What? e.g. Summer holiday" value="${F.attr(v.title)}"></div>
+  <div class="row"><select id="fk">${Object.entries(KINDS).map(([k, [em, l]]) => `<option value="${k}" ${v.kind === k ? "selected" : ""}>${em} ${l}</option>`).join("")}</select></div>
+  <div class="row"><span class="mu" style="width:40px">From</span><input type="date" id="fs" value="${v.start}"></div>
+  <div class="row"><span class="mu" style="width:40px">To</span><input type="date" id="fe" value="${v.end}"></div>
+  <div class="row"><label class="ck"><input type="checkbox" id="fa" ${v.approx ? "checked" : ""}> Dates are rough (shown as "around May")</label></div>
+  <div class="row"><input type="text" id="fn" placeholder="Note (optional)" value="${F.attr(v.note || "")}"></div>
+  <div class="row"><button class="pri" id="fsave">${e ? "Save" : "Add"}</button><button id="fcancel">Cancel</button><span class="sp"></span>${e ? `<button id="fdel">🗑️ Delete</button>` : ""}</div></div>`;
+}
+function submit() {
+  const t = $("ft").value.trim(), s = $("fs").value, e = $("fe").value || s;
+  if (!t || !s) return alert("Add a name and a start date.");
+  const v = { title: t, kind: $("fk").value, start: s <= e ? s : e, end: s <= e ? e : s, approx: $("fa").checked, note: $("fn").value.trim() };
+  if (UI.edit === "new") E = E.concat(Object.assign({ id: uid() }, v));
+  else E = E.map(x => x.id === UI.edit ? Object.assign({}, x, v) : x);
+  UI.edit = null; save(); render();
+}
+
+function render() {
+  const el = $("app");
+  if (!ready) return;
+  const now = new Date(), first = new Date(now.getFullYear(), now.getMonth() + off * 12, 1), todayIso = F.iso(now);
+  const last = new Date(first.getFullYear(), first.getMonth() + 12, 0);
+  let h = `<div class="nav"><button id="prev">‹</button><div class="mid"><b>${first.toLocaleDateString(undefined, { month: "short", year: "numeric" })} – ${last.toLocaleDateString(undefined, { month: "short", year: "numeric" })}</b>${off ? `<div class="row" style="justify-content:center;margin-top:6px"><button class="sm" id="now">Back to now</button></div>` : ""}</div><button id="next">›</button></div>`;
+  h += `<div class="leg">${Object.entries(KINDS).map(([k, [em, l]]) => `<span><i class="k-${k}"></i>${l}</span>`).join("")}<span><i class="k-trip ap" style="opacity:.6"></i>Rough dates</span></div>`;
+  for (let i = 0; i < 12; i++) {
+    const ms = new Date(first.getFullYear(), first.getMonth() + i, 1), me = new Date(ms.getFullYear(), ms.getMonth() + 1, 0), n = me.getDate();
+    const a = F.iso(ms), b = F.iso(me);
+    const evs = E.filter(e => e.start <= b && e.end >= a).sort((x, y) => x.start < y.start ? -1 : 1);
+    // Stack overlapping bars into lanes.
+    const lanes = [];
+    evs.forEach(e => { let l = lanes.findIndex(end => end < e.start); if (l < 0) { l = lanes.length; lanes.push(""); } lanes[l] = e.end; e._lane = l; });
+    const nl = Math.max(1, lanes.length), lh = 24;
+    const awayDays = new Set(); E.filter(e => e.kind === "trip").forEach(e => { for (let d = 1; d <= n; d++) { const k = F.iso(new Date(ms.getFullYear(), ms.getMonth(), d)); if (k >= e.start && k <= e.end) awayDays.add(d); } });
+    h += `<div class="mo"><div class="ml">${ms.toLocaleDateString(undefined, MON)}${(i === 0 || ms.getMonth() === 0) ? `<small>${ms.getFullYear()}</small>` : ""}</div><div class="trk" style="height:${nl * lh + 6}px">`;
+    if (todayIso >= a && todayIso <= b) h += `<div class="td" style="left:${(now.getDate() - 0.5) / n * 100}%"></div>`;
+    evs.forEach(e => {
+      const s = e.start < a ? 1 : pd(e.start).getDate(), t = e.end > b ? n : pd(e.end).getDate();
+      h += `<button class="bar k-${e.kind} ${e.approx ? "ap" : ""}" data-ed="${e.id}" style="left:${(s - 1) / n * 100}%;width:calc(${(t - s + 1) / n * 100}% - 2px);top:${3 + e._lane * lh}px;bottom:auto;height:${lh - 4}px;line-height:${lh - 4}px" title="${F.attr(e.title)}">${KINDS[e.kind][0]} ${F.esc(e.title)}</button>`;
+    });
+    h += `</div><div class="free">${awayDays.size === 0 ? "✓" : ""}</div></div>`;
+  }
+  h += `<p class="mu"><b style="color:var(--ok)">✓</b> = no trips that month, so you're at home. Tap a bar to edit it.</p>`;
+  if (UI.edit) h += form(UI.edit === "new" ? null : E.find(x => x.id === UI.edit));
+  else h += `<div class="row"><button class="pri" id="addnew">➕ Add a trip, visit or big event</button></div>`;
+  const up = E.filter(e => e.end >= todayIso).sort((x, y) => x.start < y.start ? -1 : 1);
+  h += `<h2>📌 Coming up</h2>` + (up.length ? up.map(e => `<div class="card ev"><span class="dot k-${e.kind}"></span><div class="tx"><b>${KINDS[e.kind][0]} ${F.esc(e.title)}</b><span class="mu">${F.esc(when(e))}${e.note ? " · " + F.esc(e.note) : ""}</span>${e.kind === "closed" ? closedNote(e) : ""}</div>${e.kind === "trip" ? `<a class="sm" href="../index.html#trips" target="_top" data-plan="${e.id}" style="text-decoration:none"><button class="sm" tabindex="-1">🧳 Plan</button></a>` : ""}<button class="sm" data-ed="${e.id}">Edit</button></div>`).join("") : `<p class="mu">Nothing planned yet.</p>`);
+  el.innerHTML = h;
+  $("prev").onclick = () => { off--; render(); };
+  $("next").onclick = () => { off++; render(); };
+  const n0 = $("now"); if (n0) n0.onclick = () => { off = 0; render(); };
+  const an = $("addnew"); if (an) an.onclick = () => { UI.edit = "new"; render(); $("ft").focus(); };
+  el.querySelectorAll("[data-plan]").forEach(a => a.onclick = () => { try { localStorage.setItem("fp_trip", a.dataset.plan); } catch (e) {} });
+  el.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => { UI.edit = b.dataset.ed; render(); $("ft").scrollIntoView({ block: "center" }); });
+  if (UI.edit) {
+    $("fsave").onclick = submit;
+    $("fcancel").onclick = () => { UI.edit = null; render(); };
+    const d = $("fdel"); if (d) d.onclick = () => { if (confirm("Delete this?")) { E = E.filter(x => x.id !== UI.edit); UI.edit = null; save(); render(); } };
+    $("fs").onchange = () => { if (!$("fe").value || $("fe").value < $("fs").value) $("fe").value = $("fs").value; };
+  }
+}
+
+(async () => {
+  const refs = await F.connect($("app"), [["y", "year", "app/events"]], d => {
+    E = (d.y && d.y.events) || []; ready = true;
+    if (!UI.edit) render(); // don't wipe a half-filled form when the other phone saves
+  });
+  if (refs) ref = refs.y;
+})();
+</script>
+</body></html>

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Movie Night</title>
+<script src="../js/store.js?v=18"></script>
+<script src="../js/family.js?v=18"></script>
+<style>
+:root{--bg:#fff4e6;--card:#fff;--tx:#2b1d16;--mu:#8a7566;--ac:#e8590c;--ac2:#fcc419;--ln:#f0dcc6;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1410;--card:#2a1e17;--tx:#fbeee0;--mu:#b39a86;--ac:#ff8a4c;--ac2:#ffd43b;--ln:#46342a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1c1410;--card:#2a1e17;--tx:#fbeee0;--mu:#b39a86;--ac:#ff8a4c;--ac2:#ffd43b;--ln:#46342a;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,'Segoe UI',Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:20px 16px 50px}
+h1{font-size:22px;margin:0 0 2px;font-weight:800}
+.tag{color:var(--mu);font-size:14px;margin:0 0 18px}
+.turn{font-size:26px;font-weight:800;margin:0 0 14px;line-height:1.15}
+.card{background:var(--card);border:2px solid var(--ln);border-radius:18px;padding:14px 16px;margin:0 0 10px;animation:pop .35s ease both}
+.card:nth-child(2){animation-delay:.08s}.card:nth-child(3){animation-delay:.16s}
+@keyframes pop{from{transform:scale(.92) translateY(8px);opacity:0}to{transform:none;opacity:1}}
+.card b{font-size:19px;display:block}
+.card small{color:var(--mu)}
+.row{display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap}
+button,label.btn{font:inherit;font-size:15px;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:9px 14px;cursor:pointer}
+button.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:700}
+button.on{background:var(--ac2);border-color:var(--ac2);color:#2b1d16;font-weight:700}
+a{color:var(--ac)}
+.mu{color:var(--mu);font-size:14px}
+h2{font-size:15px;margin:28px 0 8px;font-weight:800}
+.h{padding:9px 0;border-bottom:1px solid var(--ln)}
+.h .t{font-weight:700}
+.st{font-size:20px;letter-spacing:2px;cursor:pointer;user-select:none}
+.st i{font-style:normal;color:var(--mu);opacity:.4}.st i.f{color:var(--ac2);opacity:1}.st.big{font-size:38px;letter-spacing:4px}.st .sb{border:0;background:none;padding:0 3px;font:inherit;color:var(--mu);opacity:.4;border-radius:0;touch-action:manipulation}.st .sb.f{color:var(--ac2);opacity:1}
+input[type=file]{display:none}
+input[type=text]{font:inherit;flex:1;min-width:0;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:9px 12px}
+.pools{display:flex;gap:8px;margin-bottom:14px}
+.pools div{flex:1;background:var(--card);border:2px solid var(--ln);border-radius:14px;padding:8px 10px;font-size:14px}
+.pools b{display:block;font-size:20px}
+.li{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--ln);font-size:15px}.li span:first-of-type{flex:1}.li input{width:20px;height:20px}
+.lst{max-height:340px;overflow:auto;margin-top:6px}
+.stop{margin-top:10px;padding:10px 12px;border-radius:14px;background:var(--bg)}
+.stop .at{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+.tm{display:flex;align-items:center;gap:4px;font-size:22px;font-weight:800}
+.tm input{font:inherit;font-size:20px;width:3.2em;text-align:center;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:7px 4px}
+.tm span{color:var(--mu)}
+.log{margin:8px 0 0;padding:0;list-style:none;font-size:14px;color:var(--mu)}.log li{padding:2px 0}
+</style></head><body><main>
+<h1>🎬 Movie Night</h1>
+<p class="tag" id="tag"></p>
+<div id="app"><p class="mu">Warming up the projector… 📽️</p></div>
+</main>
+<script>
+const NAMES=Family.NAMES,EM=Family.EM; // filled from the family settings
+const TAGS=["Tonight's feature presentation 🍿","Snacks ready? 🧈","No scrolling for an hour, we promise 📵","Pick wisely. 🎯"];
+const UI={pile:null,q:"",sel:[],pick:false,keep:[],at:null};
+let db,mref,sref,movies=[],S={turn:0,picks:[],watched:[],history:[],cool:[],pitched:{}},loaded={m:false,s:false},me=null;
+const $=id=>document.getElementById(id);
+const key=m=>m[0]+"|"+m[1];
+const own=m=>m[3]===1?1:0;
+try{me=localStorage.getItem("mn_me")}catch(e){}
+$("tag").textContent=TAGS[Math.floor(Math.random()*TAGS.length)];
+function esc(s){const d=document.createElement("div");d.textContent=s;return d.innerHTML}
+function parseCSV(t){const rows=[];let r=[],c="",q=false;
+ for(let i=0;i<t.length;i++){const ch=t[i];
+  if(q){if(ch=='"'){if(t[i+1]=='"'){c+='"';i++}else q=false}else c+=ch}
+  else if(ch=='"')q=true;else if(ch==","){r.push(c);c=""}
+  else if(ch=="\n"||ch=="\r"){if(ch=="\r"&&t[i+1]=="\n")i++;r.push(c);c="";rows.push(r);r=[]}
+  else c+=ch}
+ if(c||r.length){r.push(c);rows.push(r)}return rows}
+async function addMovies(list){
+ const o=Number(me),have=new Set(movies.filter(m=>own(m)===o).map(key));const add=[];
+ for(const m of list){if(!have.has(key(m))){have.add(key(m));add.push([m[0],m[1],m[2]||"",o])}}
+ try{await mref.set({items:movies.concat(add)});return add.length}catch(e){alert("Couldn't save: "+(e.message||e.code));return 0}}
+async function upload(file){
+ const rows=parseCSV(await file.text());const h=rows[0].map(x=>x.trim().toLowerCase());
+ const ni=h.indexOf("name")>=0?h.indexOf("name"):h.indexOf("title"),yi=h.indexOf("year"),ui=h.indexOf("letterboxd uri")>=0?h.indexOf("letterboxd uri"):h.indexOf("url");
+ if(ni<0){alert("This doesn't look like a Letterboxd or IMDb CSV (no Name/Title column).");return}
+ const l=rows.slice(1).filter(r=>r[ni]).map(r=>[r[ni],r[yi]||"",ui>=0?r[ui]:""]);
+ const n=await addMovies(l);alert("🎉 "+n+" new film"+(n==1?"":"s")+" added to your pile.")}
+async function addOne(){
+ const v=$("t").value.trim();if(!v)return;
+ const mm=v.match(/^(.*?)\s*\((\d{4})\)\s*$/);
+ const n=await addMovies([[mm?mm[1]:v,mm?mm[2]:"",""]]);
+ $("t").value="";if(!n)alert("Already in your pile 😉")}
+const save=()=>sref.set(S).catch(e=>{$("tag").textContent="⚠️ Couldn't save: "+(e.message||e.code||e)});
+function pool(o){const w=new Set(S.watched);return movies.filter(m=>own(m)===o&&!w.has(key(m)))}
+// Films pitched but not chosen sit out their pitcher's next 3 pitches.
+function rest(k){const c=(S.cool||[]).find(c=>c.k===k&&c.left>0);return c?c.left:0}
+const pc=k=>(S.pitched||{})[k]||0;
+const pcTag=k=>pc(k)?` <span class="mu">· pitched ${pc(k)}×</span>`:"";
+function listHTML(o,sel){const q=UI.q.toLowerCase(),full=UI.sel.length>=3;
+ const ms=pool(o).filter(m=>!q||m[0].toLowerCase().includes(q)).sort((a,b)=>a[0].localeCompare(b[0]));
+ return ms.map(m=>{const k=key(m),on=UI.sel.includes(k),rs=rest(k);return `<label class="li"${rs&&sel?' style="opacity:.5"':""}>${sel?`<input type="checkbox" data-sel="${encodeURIComponent(k)}" ${on?"checked":""} ${(!on&&full)||rs?"disabled":""}>`:""}<span>${esc(m[0])} <span class="mu">${esc(m[1])}</span>${pcTag(k)}${rs?` <span class="mu">· 💤 ${rs} more pitch${rs==1?"":"es"}</span>`:""}</span>${m[2].startsWith("https://")?`<a href="${esc(m[2])}" target="_blank" rel="noopener">↗</a>`:""}</label>`}).join("")||'<p class="mu">Nothing found.</p>'}
+function bindList(id,sel){const box=$(id);if(!box)return;
+ box.innerHTML=listHTML(sel?S.turn:Number(UI.pile),sel);
+ if(sel)box.querySelectorAll("[data-sel]").forEach(c=>c.onchange=()=>{const k=decodeURIComponent(c.dataset.sel);
+  UI.sel=c.checked?UI.sel.concat(k).slice(0,3):UI.sel.filter(x=>x!==k);bindList(id,sel);const g=$("go");if(g){g.textContent="🎬 Pitch these ("+UI.sel.length+"/3)";g.disabled=!UI.sel.length}})}
+function go(){if(me!==String(S.turn)||!UI.sel.length)return;S.picks=UI.sel.slice();UI.keep=[];UI.sel=[];UI.pick=false;UI.q="";save()}
+function shuffled(p){p=p.slice();for(let i=p.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[p[i],p[j]]=[p[j],p[i]]}return p}
+function fillPicks(kept,avoid){const all=pool(S.turn).map(key).filter(k=>!kept.includes(k)&&!rest(k));let p=all.filter(k=>!avoid.includes(k));if(p.length<3-kept.length)p=all;
+ S.picks=kept.concat(shuffled(p).slice(0,3-kept.length));save()}
+function draw(){if(me!==String(S.turn))return;UI.keep=UI.keep.filter(k=>S.picks.includes(k));fillPicks(UI.keep,S.picks)}
+function fill(){if(me!==String(S.turn))return;UI.keep=UI.sel.slice();const old=S.picks;UI.sel=[];UI.pick=false;UI.q="";fillPicks(UI.keep,old)}
+function choose(k){if(me===null||me===String(S.turn))return;UI.keep=[];
+ const by=S.turn,pitched=Object.assign({},S.pitched||{});S.picks.forEach(x=>pitched[x]=(pitched[x]||0)+1);S.pitched=pitched;
+ S.cool=(S.cool||[]).map(c=>c.o===by?Object.assign({},c,{left:c.left-1}):c).filter(c=>c.left>0).concat(S.picks.filter(x=>x!==k).map(x=>({k:x,o:by,left:3})));S.watched=S.watched.concat(k);S.history=[{k,by:S.turn,d:new Date().toISOString().slice(0,10),r:{},n:1}].concat(S.history).slice(0,2000);S.picks=[];S.current=k;S.turn=1-S.turn;save()}// Where we stopped: each night's stop point is kept on the history entry as stops:[{t,note,d,by}], newest first.
+const pad=n=>String(n).padStart(2,"0");
+const fmtT=t=>Math.floor(t/3600)+":"+pad(Math.floor(t/60)%60)+(t%60?":"+pad(t%60):"");
+const today=()=>{const d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())};
+const nice=d=>new Date(d+"T12:00").toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"});
+function saveStop(){if(me===null||!S.current)return;const a=UI.at||{};
+ const t=(parseInt(a.h)||0)*3600+(parseInt(a.m)||0)*60+(parseInt(a.s)||0);
+ if(!t){alert("Type the time where you stopped, e.g. 1 : 12 : 30");return}
+ const d=today(),st={t,note:(a.note||"").trim().slice(0,200),d,by:Number(me)};
+ S.history=S.history.map(x=>{if(x.k!==S.current)return x;const old=x.stops||[],same=(old.length?old[0].d:x.d)===d,fix=old.length&&old[0].d===d;
+  // A new day's stop means another night with the film; re-saving the same day just corrects it.
+  return Object.assign({},x,{stops:[st].concat(fix?old.slice(1):old).slice(0,30),n:same?(x.n||1):(x.n||1)+1})});
+ UI.at=null;save()}function done(){const d=today();S.history=S.history.map(x=>{if(x.k!==S.current)return x;const l=x.stops&&x.stops[0];return l&&l.d!==d?Object.assign({},x,{n:(x.n||1)+1}):x});S.current=null;UI.at=null;save()}
+function rate(i,v){if(me===null)return;if(!S.history[i])return;S.history=S.history.map((x,j)=>j===i?Object.assign({},x,{r:Object.assign({},x.r,{["p"+me]:v})}):x);render();save()}
+function setMe(i){me=String(i);try{localStorage.setItem("mn_me",me)}catch(e){}render()}
+function avg(x){const a=Object.values(x.r||{}).filter(n=>n>0);return a.length?" · ⭐ "+(a.reduce((s,n)=>s+n,0)/a.length).toFixed(1):""}
+function stars(v,i,mine,big){let s="";for(let n=1;n<=5;n++)s+=mine?`<button type="button" class="sb${n<=v?" f":""}" data-h="${i}" data-s="${n}">★</button>`:`<i class="${n<=v?"f":""}">★</i>`;return`<span class="st${big?" big":""}">${s}</span>`}
+function render(){
+ if(!loaded.m||!loaded.s)return;
+ const el=$("app");
+ if(me===null){el.innerHTML=`<p class="turn">Who's holding this phone? 👀</p><div class="row">${NAMES.map((n,i)=>`<button class="pri" data-me="${i}">${EM[i]} ${esc(n)}</button>`).join("")}</div>`;
+  el.querySelectorAll("[data-me]").forEach(b=>b.onclick=()=>setMe(b.dataset.me));return}
+ const map=new Map(movies.map(m=>[key(m),m]));
+ const pitcher=NAMES[S.turn],other=NAMES[1-S.turn],mine=me===String(S.turn),pp=pool(S.turn);
+ let h=`<div class="pools">${NAMES.map((n,i)=>`<div>${EM[i]} ${esc(n)}<b>${pool(i).length}</b>films in the pile</div>`).join("")}</div>`;
+ const cur=S.current&&S.history.find(x=>x.k===S.current);
+ if(!cur)h+=`<p class="turn">${EM[S.turn]} ${esc(pitcher)} pitches tonight${mine?" — that's you! 🎤":""}</p>`;
+ const picking=UI.pick&&mine&&!cur;
+ if(picking){h+=`<div class="card"><b>✋ Choose up to 3 films</b><small>From your pile of ${pp.length}</small><div class="row"><input type="text" id="q1" placeholder="Search your pile" value="${esc(UI.q).replace(/"/g,"&quot;")}"></div><div class="lst" id="pl1"></div><div class="row"><button class="pri" id="go" ${UI.sel.length?"":"disabled"}>🎬 Pitch these (${UI.sel.length}/3)</button>${UI.sel.length<3?`<button id="fill">🎲 Fill the rest at random</button>`:""}<button id="nopick">Cancel</button></div></div>`}
+ else if(cur){const cm=map.get(cur.k),stops=cur.stops||[],last=stops[0];
+  if(!UI.at){const t=last?last.t:0;UI.at={h:t?String(Math.floor(t/3600)):"",m:t?pad(Math.floor(t/60)%60):"",s:t%60?pad(t%60):"",note:last&&last.d===today()?last.note:""}}
+  const v=f=>esc(UI.at[f]).replace(/"/g,"&quot;");
+  h+=`<div class="card"><b>📺 Now watching: ${esc(cm?cm[0]:cur.k.split("|")[0])}</b><small>Night ${(cur.n||1)+(last&&last.d!==today()?1:0)} · ${esc(NAMES[cur.by])}'s pick</small>
+  ${last?`<div class="stop"><span class="mu">⏸️ We stopped at</span><div class="at">${fmtT(last.t)}</div>${last.note?`<div>📝 ${esc(last.note)}</div>`:""}<span class="mu">${esc(nice(last.d))} · saved by ${EM[last.by]} ${esc(NAMES[last.by])}</span></div>`:""}
+  <div class="stop"><b style="font-size:15px">${last?"Stopping again? Update it":"⏸️ Stopping for tonight?"}</b><div class="row tm"><input id="ah" inputmode="numeric" maxlength="1" placeholder="h" value="${v("h")}"><span>:</span><input id="am" inputmode="numeric" maxlength="2" placeholder="mm" value="${v("m")}"><span>:</span><input id="as" inputmode="numeric" maxlength="2" placeholder="ss" value="${v("s")}"></div>
+  <div class="row"><input type="text" id="an" maxlength="200" placeholder="Note (optional), e.g. right after the wedding" value="${v("note")}"></div>
+  <div class="row"><button class="pri" id="more">💾 Save where we stopped</button></div></div>
+  ${stops.length>1?`<ul class="log">${stops.slice(1,6).map(s=>`<li>${esc(nice(s.d))}: stopped at ${fmtT(s.t)}${s.note?" · "+esc(s.note):""}</li>`).join("")}</ul>`:""}
+  <div class="row"><button id="fin">✅ Finished it</button></div></div><p class="mu">Save the time each night you stop. Hit "Finished it" when it's over and the next pitch opens up. 🎞️</p>`}
+ else if(!S.picks.length){
+  h+=pp.length?`<div class="card"><small>${pp.length} films in ${esc(pitcher)}'s pile</small><div class="row">${mine?`<button class="pri" id="draw">🎲 Draw 3 at random</button><button id="manual">✋ Choose myself</button>`:`<span class="mu">⏳ Waiting for ${esc(pitcher)} to draw</span>`}</div></div>`
+   :`<div class="card"><b>${esc(pitcher)}'s pile is empty 😱</b><small>${mine?"Add some films below.":"Ask them to add some films below."}</small></div>`}
+ else{
+  S.picks.forEach(k=>{const m=map.get(k);if(!m)return;
+   h+=`<div class="card"><b>🎞️ ${esc(m[0])}</b><small>${esc(m[1])}${m[2].startsWith("https://")?` · <a href="${esc(m[2])}" target="_blank" rel="noopener">${m[2].includes("imdb.com")?"IMDb":"Letterboxd"}</a>`:""}${pc(k)?` · pitched ${pc(k)}× before`:""}</small><div class="row">${mine?"":`<button class="pri" data-k="${esc(k)}">🍿 Pick this one</button>`}${mine?`<button data-keep="${encodeURIComponent(k)}" ${UI.keep.includes(k)?'class="on"':""}>📌 ${UI.keep.includes(k)?"Kept":"Keep"}</button>`:""}</div></div>`});
+  h+=mine?`<div class="row"><button id="draw">${UI.keep.filter(k=>S.picks.includes(k)).length?"🎲 Reroll the rest":"🙅 Reroll at random"}</button><button id="manual">✋ Choose myself</button></div>${UI.keep.length?"":`<p class="mu">Tap 📌 Keep on the ones you like, then reroll the rest.</p>`}<p class="mu">⏳ Waiting for ${esc(other)} to pick one.</p>`:`<p class="mu">Only ${esc(pitcher)} can reroll 😉</p>`}
+ const ri=S.history.slice(0,5).findIndex(x=>x.by!=null&&x.k!==S.current&&!(x.r&&x.r["p"+me]));
+ if(ri>=0){const x=S.history[ri],m=map.get(x.k);h+=`<div class="card"><b>⭐ How was ${esc(m?m[0]:x.k.split("|")[0])}?</b><small>Tap the stars to rate it, ${esc(NAMES[Number(me)])}</small><div class="row">${stars(0,ri,true,true)}</div></div>`}
+ const sc=[0,1].map(p=>{const v=S.history.filter(x=>x.by===p).map(x=>{const a=Object.values(x.r||{}).filter(n=>n>0);return a.length?a.reduce((s,n)=>s+n,0)/a.length:null}).filter(n=>n!=null);return{n:v.length,a:v.length?v.reduce((s,n)=>s+n,0)/v.length:0}});
+ const lead=sc[0].n&&sc[1].n&&sc[0].a!==sc[1].a?(sc[0].a>sc[1].a?0:1):-1;
+ h+=`<h2>🏆 Pitch scoreboard</h2><div class="pools">${sc.map((s,p)=>`<div>${lead===p?"👑 ":""}${EM[p]} ${esc(NAMES[p])}<b>${s.n?s.a.toFixed(2):"–"}</b>${s.n} rated pitch${s.n==1?"":"es"}</div>`).join("")}</div><p class="mu">Average of the ratings each pitch got from both of you.</p>`;
+ h+=`<h2>⭐ Watched &amp; rated</h2>`;
+ if(!S.history.length)h+=`<p class="mu">Nothing yet. Your first pick lands here 🎬</p>`;
+ S.history.slice(0,12).forEach((x,i)=>{const m=map.get(x.k),r=x.r||{};
+  h+=`<div class="h"><div class="t">${esc(m?m[0]:x.k.split("|")[0])} <span class="mu">· ${x.by==null?"":esc(NAMES[x.by])+"'s pick · "}${esc(x.d)}${(x.n||1)>1?" · "+x.n+" nights":""}${x.k===S.current&&x.stops&&x.stops.length?" · ⏸️ "+fmtT(x.stops[0].t):""}${avg(x)}</span></div>
+  ${x.by==null?"":`<div class="row" style="margin-top:4px">${NAMES.map((n,j)=>`<span class="mu">${EM[j]}</span>${stars(r["p"+j]||0,i,me===String(j))}`).join("")}</div>`}</div>`});
+ if(S.history.length>12)h+=`<p class="mu">Showing the latest 12 of ${S.history.length} films logged.</p>`;
+ if(UI.pile===null)UI.pile=Number(me);
+ h+=`<h2>📚 Browse the piles</h2><div class="row">${NAMES.map((n,i)=>`<button ${UI.pile===i?'class="on"':""} data-pile="${i}">${EM[i]} ${esc(n)} (${pool(i).length})</button>`).join("")}</div><div class="row"><input type="text" id="q2" placeholder="Search" value="${esc(UI.q).replace(/"/g,"&quot;")}"></div><div class="lst" id="pl2"></div>`;
+ h+=`<h2>➕ Add to your pile</h2><div class="row"><input type="text" id="t" placeholder="Title (year), e.g. Dune (2021)"><button class="pri" id="add">Add</button></div>
+ <div class="row"><label class="btn">📥 Upload Letterboxd or IMDb CSV<input type="file" accept=".csv" id="f"></label></div>
+ <p class="mu">Films go into ${esc(NAMES[Number(me)])}'s pile. Re-uploading only adds new ones.</p>
+ <p class="mu">This phone is ${NAMES.map((n,i)=>`<button ${me===String(i)?'class="on"':""} data-me="${i}">${EM[i]} ${esc(n)}</button>`).join(" ")}</p>`;
+ el.innerHTML=h;
+ const d=$("draw");if(d)d.onclick=draw;
+ const mn=$("manual");if(mn)mn.onclick=()=>{UI.pick=true;UI.sel=UI.keep.filter(k=>S.picks.includes(k));UI.q="";render()};
+ const np=$("nopick");if(np)np.onclick=()=>{UI.pick=false;UI.sel=[];UI.q="";render()};
+ const gg=$("go");if(gg)gg.onclick=go;
+ bindList("pl1",true);bindList("pl2",false);
+ const q1=$("q1");if(q1)q1.oninput=()=>{UI.q=q1.value;bindList("pl1",true)};
+ const q2=$("q2");if(q2)q2.oninput=()=>{UI.q=q2.value;bindList("pl2",false)};
+ el.querySelectorAll("[data-pile]").forEach(b=>b.onclick=()=>{UI.pile=Number(b.dataset.pile);render()});
+const mo=$("more");if(mo)mo.onclick=saveStop;
+ ["h","m","s","n"].forEach(f=>{const i=$("a"+f);if(i)i.oninput=()=>{UI.at[f==="n"?"note":f]=i.value}});const fi=$("fin");if(fi)fi.onclick=done;
+ el.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>choose(b.dataset.k));
+ el.querySelectorAll("[data-keep]").forEach(b=>b.onclick=()=>{const k=decodeURIComponent(b.dataset.keep);UI.keep=UI.keep.includes(k)?UI.keep.filter(x=>x!==k):UI.keep.concat(k);render()});
+ const fl=$("fill");if(fl)fl.onclick=fill;
+ el.querySelectorAll("[data-me]").forEach(b=>b.onclick=()=>setMe(b.dataset.me));
+ el.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>rate(Number(b.dataset.h),Number(b.dataset.s)));
+ $("add").onclick=addOne;$("t").onkeydown=e=>{if(e.key==="Enter")addOne()};
+ $("f").onchange=e=>e.target.files[0]&&upload(e.target.files[0])}
+(async()=>{
+ const t=setTimeout(()=>{if(!loaded.m||!loaded.s)$("app").innerHTML='<p class="mu">Couldn’t load the saved data. Try reloading the page.</p>'},10000);
+ await Family.ready;
+ let why="";try{db=await FamilyStore.open("movie-night")}catch(e){why=e.message||String(e)}
+ if(!db){$("app").innerHTML='<p class="mu">Couldn’t open saved data. '+esc(why||"Check that the browser allows site data.")+'</p>';return}
+ mref=db.doc("app/movies");sref=db.doc("app/state");
+ mref.onSnapshot(s=>{movies=(s.exists&&s.data().items)||[];loaded.m=true;clearTimeout(t);render()});
+ sref.onSnapshot(s=>{if(s.exists){const d=s.data();S=JSON.parse(JSON.stringify({turn:d.turn||0,picks:d.picks||[],watched:d.watched||[],history:d.history||[],current:d.current||null,cool:d.cool||[],pitched:d.pitched||{}}))}loaded.s=true;render()});
+})();
+</script></body></html>

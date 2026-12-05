@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vouchers</title>
+<link rel="stylesheet" href="../css/family.css?v=18">
+<script src="../js/store.js?v=18"></script>
+<script src="../js/family.js?v=18"></script>
+<style>
+.vc{display:flex;gap:10px;align-items:center}
+.vc .tx{flex:1;min-width:0}
+.vc .tx b{display:block;word-break:break-word}
+.amt{font-size:20px;font-weight:800;white-space:nowrap}
+.card.soon{border-color:#f08c00}.card.urgent{border-color:#e03131}
+.exp{font-size:13px;font-weight:700}
+.exp.soon{color:#f08c00}.exp.urgent{color:#e03131}.exp.ok{color:var(--mu);font-weight:400}
+select,input[type=month],input[type=number]{font:inherit;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:8px 10px;min-width:0}
+input[type=number]{width:110px}
+input[type=month]{flex:1}
+</style>
+</head><body><main>
+<h1>🎟️ Vouchers</h1>
+<p class="tag">Gift cards, vouchers and points, soonest to expire first.</p>
+<div id="app"><p class="mu">Counting the gift cards… 💳</p></div>
+</main>
+<script>
+const F = Family, $ = id => document.getElementById(id);
+let OWN = [...F.NAMES, "Both"], OEM = [...F.EM, "👨‍👩‍👧"];
+let ref, V = [], ready = false;
+const UI = { edit: null, showUsed: false };
+
+const save = () => ref.set({ items: V }).catch(e => alert("Couldn't save: " + (e.message || e)));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+// Expiry is stored as YYYY-MM and treated as the last day of that month.
+const expDate = m => { const [y, mo] = m.split("-").map(Number); return new Date(y, mo, 0); };
+const daysLeft = m => Math.ceil((expDate(m) - new Date(new Date().toDateString())) / 864e5);
+const money = n => n.toLocaleString(undefined, { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const amount = v => v.unit === "€" ? money(v.value) + " €" : v.value + " " + F.esc(v.unit || "");
+
+function form(v) {
+  v = v || { name: "", value: "", unit: "€", expires: "", owner: 2, note: "" };
+  return `<div class="card"><b>${UI.edit === "new" ? "➕ Add a voucher" : "✏️ Edit"}</b>
+  <div class="row"><input type="text" id="fn" placeholder="Where? e.g. Bookshop gift card" value="${F.attr(v.name)}"></div>
+  <div class="row"><input type="number" id="fv" step="0.01" min="0" placeholder="Value" value="${v.value}"><select id="fu">${["€", "tickets", "points"].map(u => `<option ${v.unit === u ? "selected" : ""}>${u}</option>`).join("")}</select></div>
+  <div class="row"><span class="mu">Expires</span><input type="month" id="fe" value="${v.expires}"></div>
+  <div class="row"><select id="fo">${OWN.map((o, i) => `<option value="${i}" ${v.owner === i ? "selected" : ""}>${OEM[i]} ${F.esc(o)}</option>`).join("")}</select></div>
+  <div class="row"><input type="text" id="fx" placeholder="Code, PIN, where it's kept (optional)" value="${F.attr(v.note || "")}"></div>
+  <div class="row"><button class="pri" id="fsave">Save</button><button id="fcancel">Cancel</button><span class="sp"></span>${UI.edit !== "new" ? `<button id="fdel">🗑️ Delete</button>` : ""}</div></div>`;
+}
+function submit() {
+  const name = $("fn").value.trim(), value = parseFloat($("fv").value), expires = $("fe").value;
+  if (!name || isNaN(value) || !/^\d{4}-\d{2}$/.test(expires)) return alert("Add a name, a value and the expiry month.");
+  const v = { name, value, unit: $("fu").value, expires, owner: Number($("fo").value), note: $("fx").value.trim() };
+  if (UI.edit === "new") V = V.concat(Object.assign({ id: uid(), used: false }, v));
+  else V = V.map(x => x.id === UI.edit ? Object.assign({}, x, v) : x);
+  UI.edit = null; save(); render();
+}
+
+function render() {
+  const el = $("app");
+  if (!ready) return;
+  const live = V.filter(v => !v.used).sort((a, b) => a.expires < b.expires ? -1 : a.expires > b.expires ? 1 : a.name.localeCompare(b.name));
+  const used = V.filter(v => v.used);
+  const total = live.filter(v => v.unit === "€" && daysLeft(v.expires) >= 0).reduce((s, v) => s + v.value, 0);
+  const soon = live.filter(v => { const d = daysLeft(v.expires); return d >= 0 && d <= 90; }).length;
+  let h = `<div class="stats"><div>💶 To spend<b>${money(total)} €</b>plus tickets & points</div><div>⏰ Expiring in 3 months<b>${soon}</b>voucher${soon === 1 ? "" : "s"}</div></div><h2>🎟️ What we have</h2>`;
+  if (!live.length) h += `<p class="mu">Nothing to use right now.</p>`;
+  live.forEach(v => {
+    const d = daysLeft(v.expires), cls = d < 0 ? "urgent" : d <= 30 ? "urgent" : d <= 90 ? "soon" : "ok";
+    const ex = expDate(v.expires).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    const left = d < 0 ? "Expired" : d <= 60 ? `${d} day${d === 1 ? "" : "s"} left` : `${Math.round(d / 30.4)} months left`;
+    h += `<div class="card ${cls === "ok" ? "" : cls}"><div class="vc"><div class="tx"><b>${F.esc(v.name)}</b><span class="exp ${cls}">${d < 0 ? "⚠️ " : cls !== "ok" ? "⏰ " : ""}Ends ${F.esc(ex)} · ${left}</span><br><span class="mu">${OEM[v.owner]} ${F.esc(OWN[v.owner])}${v.note ? " · " + F.esc(v.note) : ""}</span></div><div class="amt">${amount(v)}</div></div>
+      <div class="row"><button class="sm" data-used="${v.id}">✅ Used it</button><button class="sm" data-part="${v.id}">➖ Used some</button><button class="sm" data-ed="${v.id}">Edit</button></div></div>`;
+  });
+  if (UI.edit) h += form(UI.edit === "new" ? null : V.find(x => x.id === UI.edit));
+  else h += `<div class="row"><button class="pri" id="addnew">➕ Add a voucher</button></div>`;
+  if (used.length) {
+    h += `<h2><button class="sm" id="tused">${UI.showUsed ? "▾" : "▸"} Used up (${used.length})</button></h2>`;
+    if (UI.showUsed) used.forEach(v => h += `<div class="card vc off"><div class="tx"><b>${F.esc(v.name)}</b><span class="mu">${amount(v)}</span></div><button class="sm" data-unuse="${v.id}">Undo</button><button class="sm" data-rm="${v.id}">🗑️</button></div>`);
+  }
+  el.innerHTML = h;
+  const an = $("addnew"); if (an) an.onclick = () => { UI.edit = "new"; render(); $("fn").focus(); };
+  el.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => { UI.edit = b.dataset.ed; render(); $("fn").scrollIntoView({ block: "center" }); });
+  el.querySelectorAll("[data-used]").forEach(b => b.onclick = () => { V = V.map(x => x.id === b.dataset.used ? Object.assign({}, x, { used: true }) : x); save(); });
+  el.querySelectorAll("[data-unuse]").forEach(b => b.onclick = () => { V = V.map(x => x.id === b.dataset.unuse ? Object.assign({}, x, { used: false }) : x); save(); });
+  el.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { if (confirm("Delete for good?")) { V = V.filter(x => x.id !== b.dataset.rm); save(); } });
+  el.querySelectorAll("[data-part]").forEach(b => b.onclick = () => {
+    const v = V.find(x => x.id === b.dataset.part);
+    const a = prompt(`How much did you use? (${v.unit === "€" ? "€" : v.unit})`, ""); if (a === null) return;
+    const n = parseFloat(a.replace(",", ".")); if (isNaN(n) || n <= 0) return;
+    const rest = Math.round((v.value - n) * 100) / 100;
+    V = V.map(x => x.id === v.id ? Object.assign({}, x, rest > 0 ? { value: rest } : { value: 0, used: true }) : x); save();
+  });
+  const tu = $("tused"); if (tu) tu.onclick = () => { UI.showUsed = !UI.showUsed; render(); };
+  if (UI.edit) {
+    $("fsave").onclick = submit;
+    $("fcancel").onclick = () => { UI.edit = null; render(); };
+    const d = $("fdel"); if (d) d.onclick = () => { if (confirm("Delete this voucher?")) { V = V.filter(x => x.id !== UI.edit); UI.edit = null; save(); render(); } };
+  }
+}
+
+(async () => {
+  await F.ready; OWN = [...F.NAMES, "Both"]; OEM = [...F.EM, "👨‍👩‍👧"];
+  const refs = await F.connect($("app"), [["v", "vouchers", "app/items"]], d => {
+    V = (d.v && d.v.items) || []; ready = true;
+    if (!UI.edit) render();
+  });
+  if (refs) ref = refs.v;
+})();
+</script>
+</body></html>
