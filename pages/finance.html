@@ -3,9 +3,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Finance</title>
-<link rel="stylesheet" href="../css/family.css?v=20">
-<script src="../js/store.js?v=20"></script>
-<script src="../js/family.js?v=20"></script>
+<link rel="stylesheet" href="../css/family.css?v=21">
+<script src="../js/store.js?v=21"></script>
+<script src="../js/family.js?v=21"></script>
 <style>
 .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 14px}
 .tabs::-webkit-scrollbar{display:none}
@@ -294,16 +294,47 @@ const BANK_MAP = [
   [/Vêtements|Bien-être|Equipements sportifs/i, "👕 Clothes & care"], [/Mobilier|Bricolage|Electronique|Logement/i, "🏠 Home"],
   [/Livres|jouets/i, "🛍️ Shopping"], [/Divertissement|Loisirs/i, "🎉 Fun & gifts"],
   [/Voyages.*(Hébergement|Location|longue)/i, "✈️ Travel"], [/Taxis|Transports quotidiens|Auto & Moto/i, "🚇 Transport"],
-  [/Non catégorisé|Virements émis/i, SORT], [/Vie quotidienne/i, "🛍️ Shopping"]
+  [/Non catégorisé|Virements émis|Retraits/i, SORT], [/Vie quotidienne/i, "🛍️ Shopping"]
 ];
 const bankCatName = b => (BANK_MAP.find(([re]) => re.test(b)) || [0, "🧾 Other"])[1];
 const plain = s => String(s || "").replace(/^[^\p{L}\p{N}]+/u, "").trim().toLowerCase();
 const mkey = t => plain(t.l || t.r);
-const isIncome = t => t.a > 0 && /Virements reçus|Virement reçu/i.test(t.b);
-const catFor = t => t.c || (BUD.rules || {})[mkey(t)] || (isIncome(t) ? IN : (BUD.map || {})[t.b] || BUD.sortId);
-const catName = id => id === IN ? "💰 Money in" : id === SKIP ? "🚫 Not spending" : ((BUD.cats.find(c => c.id === id) || {}).name || SORT);
-const monthTx = m => (TX[m.slice(0, 4)] || []).filter(t => t.d.startsWith(m));
-const payer = t => (t.l || t.r).replace(/^vir(ement)?\s+((inst|sepa)\s+)?/i, "").replace(/^(madame|monsieur|mme|mr|m)\s+/i, "");
+const MOVE = "_move", SAVE = "_save";
+const isIncome = t => t.a > 0 && /Virements reçus|Virement reçu|Intérêts/i.test(t.b);
+// Which person an imported account belongs to: 0 or 1 = a parent, 2 = joint. Older imports have no account: joint.
+const ownerOf = k => k === "p0" ? 0 : k === "p1" ? 1 : ((ACC.find(a => a.id === k) || {}).owner ?? 2);
+const inView = t => UI.who === "all" || ownerOf(t.k) === Number(UI.who ?? 2);
+// Transfers between two imported accounts: same amount, opposite signs, within 4 days.
+let MOVED = new Set(), movedKey = "", txVersion = 0;
+function moves() {
+  const key = txVersion + "|" + ACC.length;
+  if (key === movedKey) return MOVED;
+  movedKey = key; MOVED = new Set();
+  const all = Object.values(TX).flat(), used = new Set();
+  const ins = all.filter(t => t.a > 0 && /Virement/i.test(t.b));
+  all.filter(t => t.a < 0 && /Virement/i.test(t.b)).forEach(o => {
+    const m = ins.find(i => !used.has(i.i) && (i.k || "") !== (o.k || "") && i.a === -o.a && Math.abs(new Date(i.d) - new Date(o.d)) <= 4 * 864e5);
+    if (m) { used.add(m.i); MOVED.add(o.i); MOVED.add(m.i); }
+  });
+  return MOVED;
+}
+// Seen on the "All" view, money moved between your own accounts is neither spent nor earned.
+// On one account's view, it counts as money in for the account that receives it.
+// On a personal account, a transfer to or from either parent (own savings, the partner) is a move too.
+// Names come from the family settings and from the account holder line of imported exports.
+// A transfer to the account holder's own name (savings, investments) counts as saved; to the partner, as a move.
+const namedMove = t => {
+  const o = ownerOf(t.k);
+  if (o === 2 || !/Virement/i.test(t.b)) return null;
+  const txt = (t.l + " " + t.r).toLowerCase(), has = n => n && n.length > 3 && txt.includes(n.toLowerCase());
+  if ([F.NAMES[o], ...((BUD.holders || {})[t.k] || [])].some(has)) return SAVE;
+  return F.NAMES.concat(...Object.values(BUD.holders || {})).some(has) ? MOVE : null;
+};
+const moveCat = t => moves().has(t.i) ? (UI.who === "all" || t.a < 0 ? MOVE : IN) : namedMove(t);
+const catFor = t => t.c || (BUD.rules || {})[mkey(t)] || moveCat(t) || (isIncome(t) ? IN : (BUD.map || {})[t.b] || BUD.sortId);
+const catName = id => id === IN ? "💰 Money in" : id === SKIP ? "🚫 Not spending" : id === MOVE ? "↔️ Between your accounts" : id === SAVE ? "📈 Saved or invested" : ((BUD.cats.find(c => c.id === id) || {}).name || SORT);
+const monthTx = m => (TX[m.slice(0, 4)] || []).filter(t => t.d.startsWith(m) && inView(t));
+const payer = t => (t.l || t.r).replace(/^vir(ement)?\s+((inst|sepa)\s+)?/i, "").replace(/^(de\s+)?(madame|monsieur|mme|mr|m)\s+/i, "");
 const short = d => new Date(d + "T12:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
 const TXREADY = {};
@@ -311,7 +342,7 @@ function watchYear(y) {
   if (!refs.db) return Promise.resolve();
   if (TXREADY[y]) return TXREADY[y];
   TXREF[y] = refs.db.doc("tx/" + y);
-  return TXREADY[y] = new Promise(ok => TXREF[y].onSnapshot(s => { TX[y] = (s.exists && s.data() && s.data().items) || []; ok(); maybeRender(); }));
+  return TXREADY[y] = new Promise(ok => TXREF[y].onSnapshot(s => { TX[y] = (s.exists && s.data() && s.data().items) || []; txVersion++; ok(); maybeRender(); }));
 }
 const saveYear = y => TXREF[y].set({ items: TX[y] }).catch(fail);
 
@@ -329,29 +360,132 @@ function parseCSV(text) {
   if (f || row.length) { row.push(f); rows.push(row); }
   return rows.filter(r => r.some(x => x.trim()));
 }
-function readBank(text) {
-  const rows = parseCSV(text.replace(/^﻿/, ""));
-  const H = rows[0].map(h => h.trim().toLowerCase());
-  const col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } return -1; };
-  const cD = col("date opération", "dateop", "date"), cL = col("libellé", "label"), cS = col("libellé suggéré", "supplierfound"),
-        cC = col("catégorie", "category"), cP = col("catégorie parente", "categoryparent"), cA = col("montant", "amount", "solde");
-  if (cD < 0 || cL < 0 || cA < 0) throw new Error("This doesn't look like a bank export with date, label and amount columns.");
-  const seen = {}, out = [];
-  rows.slice(1).forEach(r => {
-    let d = (r[cD] || "").trim(); const m = d.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+
+// A minimal .xlsx reader: unzip with the browser's own inflate, read the first sheet's cells.
+async function readXlsx(buf) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder();
+  let e = buf.byteLength - 22; while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error("Couldn't open that spreadsheet.");
+  const files = {}; let p = v.getUint32(e + 16, true);
+  for (let n = v.getUint16(e + 10, true); n > 0; n--) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true),
+          xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true), off = v.getUint32(p + 42, true);
+    files[dec.decode(u8.subarray(p + 46, p + 46 + nl))] = { method, size, off };
+    p += 46 + nl + xl + cl;
+  }
+  const read = async name => {
+    const f = files[name]; if (!f) return null;
+    const start = f.off + 30 + v.getUint16(f.off + 26, true) + v.getUint16(f.off + 28, true), data = u8.slice(start, start + f.size);
+    if (f.method === 0) return dec.decode(data);
+    return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+  };
+  const xml = s => new DOMParser().parseFromString(s, "application/xml");
+  const ss = await read("xl/sharedStrings.xml"), shared = ss ? [...xml(ss).getElementsByTagName("si")].map(si => [...si.getElementsByTagName("t")].map(t => t.textContent).join("")) : [];
+  const sheet = Object.keys(files).filter(n => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort()[0];
+  if (!sheet) throw new Error("Couldn't find a sheet in that spreadsheet.");
+  const colIx = ref => [...ref.replace(/\d+$/, "")].reduce((s, c) => s * 26 + c.charCodeAt(0) - 64, 0) - 1;
+  return [...xml(await read(sheet)).getElementsByTagName("row")].map(r => {
+    const out = [];
+    [...r.getElementsByTagName("c")].forEach(c => {
+      const t = c.getAttribute("t"), val = c.getElementsByTagName("v")[0];
+      out[colIx(c.getAttribute("r"))] = t === "s" ? shared[Number(val && val.textContent)] : t === "inlineStr" ? c.textContent : t === "str" || t === "b" ? (val ? val.textContent : "") : val ? Number(val.textContent) : "";
+    });
+    return out;
+  });
+}
+
+// Exports without categories: find the merchant in the label and guess the category
+// from merchants already sorted by another account's bank, then from a few generic words.
+const STOP = new Set(["carte", "paiement", "prelevement", "virement", "paris", "france", "sepa", "online", "payment", "payments", "inst", "vers", "from", "bill", "store"]);
+const words = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !STOP.has(w) && !/^\d+$/.test(w));
+const KEYWORDS = [
+  [/\bcpam\b|mutuelle|pharma|medecin|docteur|dentist|hopital|clinique|laborat/i, "Santé / Médecins et frais médicaux"],
+  [/boulang|patisser|supermarch|epicerie|primeur/i, "Vie quotidienne / Alimentation"],
+  [/restaurant|brasserie|pizz|sushi|burger|\bcafe\b|traiteur/i, "Loisirs et sorties / Restaurants, bars, discothèques…"],
+  [/navigo|\bratp\b|\bsncf\b|taxi|parking|carburant|essence/i, "Voyages & Transports / Transports quotidiens (métro, bus…)"],
+  [/hotel|hôtel/i, "Voyages & Transports / Hébergement (hôtels, camping…)"]
+];
+function learned() {
+  const ix = {};
+  Object.values(TX).flat().forEach(t => { if (t.b && !/Non catégorisé|Virement/i.test(t.b)) words(t.l).forEach(w => { const m = ix[w] = ix[w] || {}; m[t.b] = (m[t.b] || 0) + 1; }); });
+  return w => ix[w] && Object.entries(ix[w]).sort((a, b) => b[1] - a[1])[0][0];
+}
+function splitLabel(raw) {
+  const parts = raw.split(" - ").map(s => s.trim()), type = parts[0];
+  let l = parts[1] || raw;
+  if (/carte/i.test(type) || /^avoir/i.test(type)) l = parts.length > 2 ? parts[parts.length - 1] : l.replace(/^(carte\s+)?x\d+\s+/i, "").replace(/\s+\d\d\/\d\d$/, "");
+  l = l.replace(/^vir(ement)?\s+(inst|sepa)\s+/i, "").replace(/^(de\s+)?(madame|monsieur|mme|mr|m)\s+/i, "").replace(/\s+/g, " ").trim();
+  // Drop reference numbers so every payment from the same payer shares one name (and one rule).
+  l = l.split(" ").filter((w, i) => i === 0 || !/\d.*\d.*\d/.test(w)).join(" ");
+  return { type, l };
+}
+function guessCat(type, l, raw, learn) {
+  const kw = (KEYWORDS.find(([re]) => re.test(raw)) || [])[1];
+  if (/en votre faveur|reçu/i.test(type)) return kw && /^Santé/.test(kw) ? kw : "Virements reçus / Virements reçus";
+  if (/virement/i.test(type)) return "Virements émis / Virements émis";
+  if (/intérêts/i.test(type)) return "Virements reçus / Intérêts";
+  if (/retrait/i.test(type)) return "Retraits / Retraits";
+  for (const w of [...words(l), ...words(raw)]) { const b = learn(w); if (b) return b; }
+  return kw || "Non catégorisé / Non catégorisé";
+}
+
+function readTable(rows) {
+  const s = c => String(c ?? "").trim();
+  const hi = rows.findIndex((r, i) => i < 40 && r.some(c => /^date/i.test(s(c))) && r.some(c => /libell|label/i.test(s(c))));
+  if (hi < 0) throw new Error("This doesn't look like a bank export: no row with a date and a label column.");
+  const H = rows[hi].map(h => s(h).toLowerCase());
+  const col = (...ns) => { for (const n of ns) { const i = H.indexOf(n); if (i >= 0) return i; } for (const n of ns) { const i = H.findIndex(h => h.startsWith(n)); if (i >= 0) return i; } return -1; };
+  const cD = col("date opération", "date d'opération", "dateop", "date"), cL = col("libellé", "label"), cS = col("libellé suggéré", "supplierfound"),
+        cC = col("catégorie", "category"), cP = col("catégorie parente", "categoryparent"), cA = col("montant", "amount", "solde"),
+        cDb = col("débit", "debit"), cCr = col("crédit", "credit");
+  if (cD < 0 || cL < 0 || (cA < 0 && cDb < 0 && cCr < 0)) throw new Error("This doesn't look like a bank export with date, label and amount columns.");
+  const learn = learned(), seen = {}, out = [];
+  rows.slice(hi + 1).forEach(r => {
+    let d = r[cD];
+    if (typeof d === "number") d = new Date(Date.UTC(1899, 11, 30) + d * 864e5).toISOString().slice(0, 10);
+    d = s(d); const m = d.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
     if (m) d = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; // French exports are day/month/year
-    const a = num(r[cA]); if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(a)) return;
-    const raw = (r[cL] || "").replace(/\s+/g, " ").trim();
+    const a = cA >= 0 ? num(r[cA]) : (num(r[cCr]) || 0) - (num(r[cDb]) || 0);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(a) || (cA < 0 && isNaN(num(r[cCr])) && isNaN(num(r[cDb])))) return;
+    const full = s(r[cL]), raw = (cS >= 0 ? full : full.split("\n")[0]).replace(/\s+/g, " ").trim();
     const k = d + "|" + a + "|" + raw; seen[k] = (seen[k] || 0) + 1;
-    out.push({ i: k + "|" + seen[k], d, a: r2(a), l: cS >= 0 ? (r[cS] || "").trim() : "", r: raw,
-               b: [cP >= 0 ? r[cP] : "", cC >= 0 ? r[cC] : ""].map(x => (x || "").trim()).filter(Boolean).join(" / ") });
+    let l, b;
+    if (cS >= 0) { l = s(r[cS]); b = [cP >= 0 ? r[cP] : "", cC >= 0 ? r[cC] : ""].map(s).filter(Boolean).join(" / "); }
+    else { const sp = splitLabel(raw); l = sp.l; b = guessCat(sp.type, l, raw, learn); }
+    out.push({ i: k + "|" + seen[k], d, a: r2(a), l, r: raw, b });
   });
   return out;
 }
 async function importBank(file) {
-  let list;
-  try { list = readBank(await file.text()); } catch (e) { return alert(e.message || e); }
-  if (!list.length) return alert("No transactions found in that file.");
+  try {
+    const rows = /\.xlsx$/i.test(file.name) ? await readXlsx(await file.arrayBuffer()) : parseCSV((await file.text()).replace(/^﻿/, ""));
+    const head = rows.slice(0, 12).map(r => r.join(" ")), holder = head.map(x => x.trim().match(/^(madame|monsieur|mme|m\.)\s+(.+)/i)).find(Boolean);
+    UI.pending = { list: readTable(rows), hint: (file.name + " " + head.join(" ")).toLowerCase(),
+                   holder: holder ? holder[2].toLowerCase().split(/\s+/).filter(w => w.length > 3) : [] };
+  } catch (e) { UI.pending = null; return alert(e.message || e); }
+  if (!UI.pending.list.length) { UI.pending = null; return alert("No transactions found in that file."); }
+  UI.view = "month"; render();
+}
+function guessAccount(hint) {
+  const score = a => a.name.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2)
+    .reduce((s, w) => s + (w.length >= 4 ? hint.includes(w) : new RegExp("(^|[^a-z])" + w + "([^a-z]|$)").test(hint)) * 1, 0)
+    + (a.type === "checking") * 0.5 + (a.owner !== 2 && /madame|monsieur/.test(hint)) * 1;
+  const best = ACC.filter(a => !a.closed).map(a => [a.id, score(a)]).sort((p, q) => q[1] - p[1])[0];
+  return best && best[1] >= 1 ? best[0] : "joint";
+}
+function pendingCard() {
+  const p = UI.pending, ds = p.list.map(t => t.d).sort(), g = guessAccount(p.hint);
+  const opts = [...ACC.filter(a => !a.closed).map(a => [a.id, `${OEM[a.owner]} ${a.name}`]),
+    ["joint", `${OEM[2]} Another joint account`], ["p0", `${OEM[0]} Another account of ${F.NAMES[0]}`], ["p1", `${OEM[1]} Another account of ${F.NAMES[1]}`]];
+  return `<div class="card"><b>📥 ${p.list.length} transactions, ${F.esc(dateLabel(ds[0]))} to ${F.esc(dateLabel(ds[ds.length - 1]))}</b>
+    <p class="mu" style="margin:4px 0 0">Which account are they from? Personal and joint accounts are shown apart, and money moved between them isn't counted twice.</p>
+    <div class="row"><select id="pk" style="flex:1">${opts.map(([v, n]) => `<option value="${v}" ${v === g ? "selected" : ""}>${F.esc(n)}</option>`).join("")}</select></div>
+    <div class="row"><button class="pri" id="pkgo">Import</button><button id="pkno">Cancel</button></div></div>`;
+}
+async function savePending(k) {
+  const list = UI.pending.list, holder = UI.pending.holder; UI.pending = null;
+  if (holder.length) BUD.holders = Object.assign({}, BUD.holders, { [k]: holder });
+  list.forEach(t => t.k = k);
   BUD.map = BUD.map || {}; BUD.rules = BUD.rules || {};
   const ensure = name => {
     let c = BUD.cats.find(x => plain(x.name) === plain(name));
@@ -367,10 +501,14 @@ async function importBank(file) {
   for (const y of years) {
     await watchYear(y);
     const have = new Map((TX[y] || []).map(t => [t.i, t]));
-    list.filter(t => t.d.startsWith(y)).forEach(t => { if (!have.has(t.i)) { have.set(t.i, t); added++; } });
-    TX[y] = [...have.values()].sort((p, q) => p.d < q.d ? 1 : -1);
+    list.filter(t => t.d.startsWith(y)).forEach(t => {
+      const old = have.get(t.i);
+      if (!old) { have.set(t.i, t); added++; } else if (!old.k) old.k = k; // older imports had no account
+    });
+    TX[y] = [...have.values()].sort((p, q) => p.d < q.d ? 1 : -1); txVersion++;
     await saveYear(y);
   }
+  UI.who = String(ownerOf(k));
   UI.month = list.map(t => t.d).sort().pop().slice(0, 7); UI.view = "month";
   UI.flash = `Imported ${added} new transaction${added === 1 ? "" : "s"} (${list.length - added} already there).`;
   render();
@@ -378,11 +516,11 @@ async function importBank(file) {
 
 function spendByCat(txs) {
   const by = {};
-  txs.forEach(t => { const c = catFor(t); if (c === IN || c === SKIP) return; by[c] = r2((by[c] || 0) - t.a); });
+  txs.forEach(t => { const c = catFor(t); if (c === IN || c === SKIP || c === MOVE || c === SAVE) return; by[c] = r2((by[c] || 0) - t.a); });
   return by;
 }
 function txList(txs) {
-  const opts = id => [...BUD.cats.map(c => [c.id, c.name]), [IN, "💰 Money in"], [SKIP, "🚫 Not spending"]]
+  const opts = id => [...BUD.cats.map(c => [c.id, c.name]), [IN, "💰 Money in"], [SAVE, "📈 Saved or invested"], [SKIP, "🚫 Not spending"], [MOVE, "↔️ Between your accounts"]]
     .map(([v, n]) => `<option value="${v}" ${v === id ? "selected" : ""}>${F.esc(n)}</option>`).join("");
   return txs.map(t => `<div class="txn"><div class="row" style="margin:0"><span class="sp"><b>${F.esc(t.l || t.r)}</b><br><span class="mu">${short(t.d)}${t.l ? " · " + F.esc(t.r) : ""}</span></span><b class="${t.a > 0 ? "up" : ""}">${t.a > 0 ? "+" : ""}${eur(t.a)}</b></div>
     <div class="row" style="margin:4px 0 0"><select data-txc="${F.attr(t.i)}">${opts(catFor(t))}</select></div></div>`).join("");
@@ -393,8 +531,13 @@ function budget() {
   const label = new Date(m + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const txs = monthTx(m), bank = txs.length > 0;
   const inPlan = r2(BUD.income.reduce((t, x) => t + (x.amount || 0), 0)), outPlan = r2(BUD.cats.reduce((t, x) => t + (x.amount || 0), 0));
-  let h = `<div class="row" style="margin:0 0 10px"><button class="sm ${UI.view !== "year" ? "on" : ""}" id="vmonth">Month</button><button class="sm ${UI.view === "year" ? "on" : ""}" id="vyear">Year</button><span class="sp"></span><label class="filebtn">📥 Bank export<input type="file" id="bankfile" accept=".csv,text/csv" hidden></label></div>`;
+  let h = `<div class="row" style="margin:0 0 10px"><button class="sm ${UI.view !== "year" ? "on" : ""}" id="vmonth">Month</button><button class="sm ${UI.view === "year" ? "on" : ""}" id="vyear">Year</button><span class="sp"></span><label class="filebtn">📥 Bank export<input type="file" id="bankfile" accept=".csv,.xlsx,text/csv" hidden></label></div>`;
   if (UI.flash) h += `<p class="mu">✅ ${F.esc(UI.flash)}</p>`, UI.flash = "";
+  if (UI.pending) return h + pendingCard();
+  // Whose money: joint, one person's own accounts, or everything together.
+  const owners = [...new Set(Object.values(TX).flat().map(t => ownerOf(t.k)))].sort((a, b) => b - a);
+  if (UI.who === undefined || (UI.who !== "all" && owners.length && !owners.includes(Number(UI.who)))) UI.who = String(owners.includes(2) || !owners.length ? 2 : owners[0]);
+  if (owners.length > 1) h += `<div class="row" style="margin:0 0 10px">${owners.map(o => `<button class="sm ${UI.who === String(o) ? "on" : ""}" data-who="${o}">${OEM[o]} ${F.esc(OWN[o])}</button>`).join("")}<button class="sm ${UI.who === "all" ? "on" : ""}" data-who="all">All</button></div>`;
   if (UI.view === "year" && !UI.planEdit) return h + yearView();
   h += `<div class="row" style="margin:0 0 10px"><button class="sm" id="mprev">◀</button><b class="sp" style="text-align:center">${F.esc(label)}</b><button class="sm" id="mnext">▶</button></div>`;
   if (!BUD.cats.length && !BUD.income.length && !UI.planEdit) return h + `<div class="card"><b>No plan yet</b><p class="mu">Import your bank's CSV export with 📥 above, and the spending sorts itself into categories. Or set a plan by hand and note what you spent each month.</p><div class="row"><button class="pri" id="starter">Start with usual categories</button><button id="pedit">Start empty</button></div></div>`;
@@ -402,7 +545,8 @@ function budget() {
   const by = bank ? spendByCat(txs) : null;
   const inGot = bank ? r2(txs.filter(t => catFor(t) === IN).reduce((s, t) => s + t.a, 0)) : r2(BUD.income.reduce((t, x) => t + (num(mo.got[x.id]) || 0), 0));
   const outSpent = bank ? r2(Object.values(by).reduce((s, v) => s + v, 0)) : r2(BUD.cats.reduce((t, x) => t + (num(mo.spent[x.id]) || 0), 0));
-  h += `<div class="stats"><div>💰 In<b>${eur0(inGot || (bank ? 0 : inPlan))}</b><span class="mu">plan ${eur0(inPlan)}</span></div><div>💸 Spent<b>${eur0(outSpent)}</b><span class="mu">plan ${eur0(outPlan)}</span></div><div>🫙 Left<b>${eur0(r2((inGot || (bank ? 0 : inPlan)) - outSpent))}</b><span class="mu">plan ${eur0(r2(inPlan - outPlan))}</span></div></div>`;
+  const saved = bank ? r2(-txs.filter(t => catFor(t) === SAVE).reduce((s, t) => s + t.a, 0)) : 0;
+  h += `<div class="stats"><div>💰 In<b>${eur0(inGot || (bank ? 0 : inPlan))}</b><span class="mu">plan ${eur0(inPlan)}</span></div><div>💸 Spent<b>${eur0(outSpent)}</b><span class="mu">plan ${eur0(outPlan)}</span></div>${saved ? `<div>📈 Saved<b>${eur0(saved)}</b></div>` : ""}<div>🫙 Left<b>${eur0(r2((inGot || (bank ? 0 : inPlan)) - outSpent - saved))}</b><span class="mu">plan ${eur0(r2(inPlan - outPlan))}</span></div></div>`;
   if (bank) {
     h += `<p class="mu">From the bank: ${txs.length} transactions. Tap a category to see them or move one.</p>`;
     const ins = txs.filter(t => catFor(t) === IN), who = {};
@@ -419,6 +563,9 @@ function budget() {
       const list = txs.filter(t => catFor(t) === id);
       h += `<div style="margin:4px 0 12px"><div class="row" style="margin:0"><button class="sm" data-open="${id}">${UI.open === id ? "▾" : "▸"}</button><span class="sp">${F.esc(c.name)} <span class="mu">${list.length}</span><br><span class="mu">${plan ? over ? `⚠️ ${eur0(r2(sp - plan))} over ${eur0(plan)}` : `${eur0(r2(plan - sp))} left of ${eur0(plan)}` : "no plan"}</span></span><b>${eur(sp)}</b></div>${plan ? `<div class="bar"><i class="${over ? "over" : ""}" style="width:${Math.min(100, Math.max(0, sp / plan * 100))}%"></i></div>` : ""}${UI.open === id ? txList(list) : ""}</div>`;
     });
+    const line = (id, label, list) => list.length ? `<div class="row"><button class="sm" data-open="${id}">${UI.open === id ? "▾" : "▸"}</button><span class="sp mu">${label} (${list.length})</span><b class="mu">${(o => o ? "−" + eur0(o) : "")(r2(-list.filter(t => t.a < 0).reduce((s, t) => s + t.a, 0)))}${(i => i ? " +" + eur0(i) : "")(r2(list.filter(t => t.a > 0).reduce((s, t) => s + t.a, 0)))}</b></div>${UI.open === id ? txList(list) : ""}` : "";
+    h += line(SAVE, "📈 Saved or invested", txs.filter(t => catFor(t) === SAVE));
+    h += line(MOVE, "↔️ Moved between your own accounts, not counted", txs.filter(t => catFor(t) === MOVE));
     const skipped = txs.filter(t => catFor(t) === SKIP);
     if (skipped.length) h += `<div class="row"><button class="sm" data-open="${SKIP}">${UI.open === SKIP ? "▾" : "▸"}</button><span class="sp mu">🚫 Not counted as spending (${skipped.length})</span></div>${UI.open === SKIP ? txList(skipped) : ""}`;
     h += `</div>`;
@@ -440,19 +587,20 @@ function budget() {
 }
 
 // Months with bank data, newest first, and the average spend per category over full months.
-const bankMonths = () => [...new Set(Object.values(TX).flat().map(t => t.d.slice(0, 7)))].sort().reverse();
+const bankMonths = () => [...new Set(Object.values(TX).flat().filter(inView).map(t => t.d.slice(0, 7)))].sort().reverse();
 function averages(n) {
   const cur = monthKey(new Date()), months = bankMonths().filter(m => m < cur).slice(0, n), avg = {};
   months.forEach(m => Object.entries(spendByCat(monthTx(m))).forEach(([c, v]) => avg[c] = (avg[c] || 0) + v / months.length));
   return { months, avg };
 }
 function yearView() {
-  const y = UI.month.slice(0, 4), txs = TX[y] || [];
+  const y = UI.month.slice(0, 4), txs = (TX[y] || []).filter(inView);
   let h = `<div class="row" style="margin:0 0 10px"><button class="sm" id="yprev">◀</button><b class="sp" style="text-align:center">${y}</b><button class="sm" id="ynext">▶</button></div>`;
   if (!txs.length) return h + `<p class="mu">No bank transactions for ${y}. Import your bank's CSV export with 📥 above.</p>`;
   const months = [...new Set(txs.map(t => t.d.slice(0, 7)))].sort(), by = spendByCat(txs);
   const inc = r2(txs.filter(t => catFor(t) === IN).reduce((s, t) => s + t.a, 0)), out = r2(Object.values(by).reduce((s, v) => s + v, 0));
-  h += `<div class="stats"><div>💰 In<b>${eur0(inc)}</b></div><div>💸 Spent<b>${eur0(out)}</b></div><div>🫙 Left<b>${eur0(r2(inc - out))}</b></div></div>
+  const saved = r2(-txs.filter(t => catFor(t) === SAVE).reduce((s, t) => s + t.a, 0));
+  h += `<div class="stats"><div>💰 In<b>${eur0(inc)}</b></div><div>💸 Spent<b>${eur0(out)}</b></div>${saved ? `<div>📈 Saved<b>${eur0(saved)}</b></div>` : ""}<div>🫙 Left<b>${eur0(r2(inc - out - saved))}</b></div></div>
     <p class="mu">${months.length} month${months.length === 1 ? "" : "s"} of bank data. "Per month" is the average.</p>
     <div class="card"><table><tr><th>Category</th><th>Total</th><th>Per month</th><th>Plan</th></tr>`;
   Object.entries(by).sort((a, b) => b[1] - a[1]).forEach(([id, v]) => {
@@ -537,6 +685,8 @@ function render() {
   });
   edited("data-spent", "spent"); edited("data-got", "got");
   if ($("bankfile")) $("bankfile").onchange = e => { const f = e.target.files[0]; if (f) importBank(f); };
+  if ($("pkgo")) { $("pkgo").onclick = () => savePending($("pk").value); $("pkno").onclick = () => { UI.pending = null; render(); }; }
+  el.querySelectorAll("[data-who]").forEach(b => b.onclick = () => { UI.who = b.dataset.who; UI.open = null; render(); });
   if ($("vmonth")) { $("vmonth").onclick = () => { UI.view = "month"; render(); }; $("vyear").onclick = () => { UI.view = "year"; render(); }; }
   const shiftY = n => { UI.month = (Number(UI.month.slice(0, 4)) + n) + UI.month.slice(4); render(); };
   if ($("yprev")) { $("yprev").onclick = () => shiftY(-1); $("ynext").onclick = () => shiftY(1); }
