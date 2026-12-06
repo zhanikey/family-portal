@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Movie Night</title>
-<script src="../js/store.js?v=22"></script>
-<script src="../js/family.js?v=22"></script>
+<script src="../js/store.js?v=23"></script>
+<script src="../js/family.js?v=23"></script>
 <style>
 :root{--bg:#fff4e6;--card:#fff;--tx:#2b1d16;--mu:#8a7566;--ac:#e8590c;--ac2:#fcc419;--ln:#f0dcc6;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1410;--card:#2a1e17;--tx:#fbeee0;--mu:#b39a86;--ac:#ff8a4c;--ac2:#ffd43b;--ln:#46342a;color-scheme:dark}}
@@ -29,8 +29,11 @@ a{color:var(--ac)}
 h2{font-size:15px;margin:28px 0 8px;font-weight:800}
 .h{padding:9px 0;border-bottom:1px solid var(--ln)}
 .h .t{font-weight:700}
-.st{font-size:20px;letter-spacing:2px;cursor:pointer;user-select:none}
-.st i{font-style:normal;color:var(--mu);opacity:.4}.st i.f{color:var(--ac2);opacity:1}.st.big{font-size:38px;letter-spacing:4px}.st .sb{border:0;background:none;padding:0 3px;font:inherit;color:var(--mu);opacity:.4;border-radius:0;touch-action:manipulation}.st .sb.f{color:var(--ac2);opacity:1}
+.st{font-size:20px;letter-spacing:2px;cursor:pointer;user-select:none;-webkit-user-select:none;white-space:nowrap}
+.st.big{font-size:38px;letter-spacing:4px}
+.st .g{position:relative;display:inline-block;line-height:1}.st .g b{color:var(--mu);opacity:.4;font-weight:inherit}.st .g u{position:absolute;left:0;top:0;overflow:hidden;text-decoration:none;color:var(--ac2);white-space:nowrap}
+.st .sb{border:0;background:none;padding:4px 4px;font:inherit;color:inherit;border-radius:0;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.st .rv{font-size:13px;letter-spacing:0;color:var(--mu);margin-left:4px;vertical-align:middle}.st.big .rv{font-size:16px}
 input[type=file]{display:none}
 input[type=text]{font:inherit;flex:1;min-width:0;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:9px 12px}
 .pools{display:flex;gap:8px;margin-bottom:14px}
@@ -119,7 +122,9 @@ function saveStop(){if(me===null||!S.current)return;const a=UI.at||{};
 function rate(i,v){if(me===null)return;if(!S.history[i])return;S.history=S.history.map((x,j)=>j===i?Object.assign({},x,{r:Object.assign({},x.r,{["p"+me]:v})}):x);render();save()}
 function setMe(i){me=String(i);try{localStorage.setItem("mn_me",me)}catch(e){}render()}
 function avg(x){const a=Object.values(x.r||{}).filter(n=>n>0);return a.length?" · ⭐ "+(a.reduce((s,n)=>s+n,0)/a.length).toFixed(1):""}
-function stars(v,i,mine,big){let s="";for(let n=1;n<=5;n++)s+=mine?`<button type="button" class="sb${n<=v?" f":""}" data-h="${i}" data-s="${n}">★</button>`:`<i class="${n<=v?"f":""}">★</i>`;return`<span class="st${big?" big":""}">${s}</span>`}
+// Ratings go in half steps (0.5 to 5). A star is filled 0, half or all the way; tapping its left half gives n-0.5, its right half n.
+function star(n,v){const f=v>=n?100:v>=n-.5?50:0;return`<span class="g"><b>★</b><u style="width:${f}%">★</u></span>`}
+function stars(v,i,mine,big){v=Math.round((Number(v)||0)*2)/2;let s="";for(let n=1;n<=5;n++)s+=mine?`<button type="button" class="sb" data-h="${i}" data-s="${n}" aria-label="${n-.5} or ${n} stars">${star(n,v)}</button>`:star(n,v);return`<span class="st${big?" big":""}">${s}${v&&v%1?`<span class="rv">${v}</span>`:""}</span>`}
 function render(){
  if(!loaded.m||!loaded.s)return;
  const el=$("app");
@@ -181,7 +186,7 @@ const mo=$("more");if(mo)mo.onclick=saveStop;
  el.querySelectorAll("[data-keep]").forEach(b=>b.onclick=()=>{const k=decodeURIComponent(b.dataset.keep);UI.keep=UI.keep.includes(k)?UI.keep.filter(x=>x!==k):UI.keep.concat(k);render()});
  const fl=$("fill");if(fl)fl.onclick=fill;
  el.querySelectorAll("[data-me]").forEach(b=>b.onclick=()=>setMe(b.dataset.me));
- el.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>rate(Number(b.dataset.h),Number(b.dataset.s)));
+ el.querySelectorAll("[data-s]").forEach(b=>b.onclick=e=>{const g=b.querySelector(".g").getBoundingClientRect(),n=Number(b.dataset.s),half=e.clientX&&e.clientX<g.left+g.width/2;rate(Number(b.dataset.h),half?n-.5:n)});
  $("add").onclick=addOne;$("t").onkeydown=e=>{if(e.key==="Enter")addOne()};
  $("f").onchange=e=>e.target.files[0]&&upload(e.target.files[0])}
 (async()=>{
