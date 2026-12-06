@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Movie Night</title>
-<script src="../js/store.js?v=23"></script>
-<script src="../js/family.js?v=23"></script>
+<script src="../js/store.js?v=24"></script>
+<script src="../js/family.js?v=24"></script>
 <style>
 :root{--bg:#fff4e6;--card:#fff;--tx:#2b1d16;--mu:#8a7566;--ac:#e8590c;--ac2:#fcc419;--ln:#f0dcc6;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1410;--card:#2a1e17;--tx:#fbeee0;--mu:#b39a86;--ac:#ff8a4c;--ac2:#ffd43b;--ln:#46342a;color-scheme:dark}}
@@ -47,6 +47,7 @@ input[type=text]{font:inherit;flex:1;min-width:0;border:2px solid var(--ln);back
 .tm input{font:inherit;font-size:20px;width:3.2em;text-align:center;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:7px 4px}
 .tm span{color:var(--mu)}
 .log{margin:8px 0 0;padding:0;list-style:none;font-size:14px;color:var(--mu)}.log li{padding:2px 0}
+.toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:50;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:14px;background:var(--tx);color:var(--bg);box-shadow:0 6px 20px rgba(0,0,0,.25);font-size:15px}.toast span{flex:1}.toast button{background:none;border:1px solid currentColor;color:inherit;padding:6px 12px;font:inherit;font-weight:700;border-radius:10px}
 </style></head><body><main>
 <h1>🎬 Movie Night</h1>
 <p class="tag" id="tag"></p>
@@ -119,7 +120,15 @@ function saveStop(){if(me===null||!S.current)return;const a=UI.at||{};
   // A new day's stop means another night with the film; re-saving the same day just corrects it.
   return Object.assign({},x,{stops:[st].concat(fix?old.slice(1):old).slice(0,30),n:same?(x.n||1):(x.n||1)+1})});
  UI.at=null;save()}function done(){const d=today();S.history=S.history.map(x=>{if(x.k!==S.current)return x;const l=x.stops&&x.stops[0];return l&&l.d!==d?Object.assign({},x,{n:(x.n||1)+1}):x});S.current=null;UI.at=null;save()}
-function rate(i,v){if(me===null)return;if(!S.history[i])return;S.history=S.history.map((x,j)=>j===i?Object.assign({},x,{r:Object.assign({},x.r,{["p"+me]:v})}):x);render();save()}
+// Set (or with v=0 clear) this phone's rating; keeps the previous value so a mistap can be undone from the toast.
+function rate(i,v){if(me===null)return;const x=S.history[i];if(!x)return;const f="p"+me,prev=(x.r||{})[f]||0;if(prev===v)return;
+ setRating(x.k,v);clearTimeout(UI.undoT);UI.undo={k:x.k,prev:UI.undo&&UI.undo.k===x.k?UI.undo.prev:prev,v};UI.undoT=setTimeout(()=>{UI.undo=null;toast()},8000);toast()}
+function setRating(k,v){const f="p"+me;S.history=S.history.map(x=>{if(x.k!==k)return x;const r=Object.assign({},x.r);if(v>0)r[f]=v;else delete r[f];return Object.assign({},x,{r})});render();save()}
+function toast(){let t=$("toast");const u=UI.undo;if(!u){if(t)t.remove();return}
+ if(!t){t=document.createElement("div");t.id="toast";t.className="toast";document.body.appendChild(t)}
+ const m=movies.find(m=>key(m)===u.k),name=m?m[0]:u.k.split("|")[0];
+ t.innerHTML=`<span>${u.v?`Rated ${esc(name)} ${u.v} ★`:`Rating for ${esc(name)} removed`}</span><button type="button" id="undo">↩️ Undo</button>`;
+ $("undo").onclick=()=>{clearTimeout(UI.undoT);const back=u.prev;UI.undo=null;toast();setRating(u.k,back)}}
 function setMe(i){me=String(i);try{localStorage.setItem("mn_me",me)}catch(e){}render()}
 function avg(x){const a=Object.values(x.r||{}).filter(n=>n>0);return a.length?" · ⭐ "+(a.reduce((s,n)=>s+n,0)/a.length).toFixed(1):""}
 // Ratings go in half steps (0.5 to 5). A star is filled 0, half or all the way; tapping its left half gives n-0.5, its right half n.
@@ -159,7 +168,7 @@ function render(){
  const sc=[0,1].map(p=>{const v=S.history.filter(x=>x.by===p).map(x=>{const a=Object.values(x.r||{}).filter(n=>n>0);return a.length?a.reduce((s,n)=>s+n,0)/a.length:null}).filter(n=>n!=null);return{n:v.length,a:v.length?v.reduce((s,n)=>s+n,0)/v.length:0}});
  const lead=sc[0].n&&sc[1].n&&sc[0].a!==sc[1].a?(sc[0].a>sc[1].a?0:1):-1;
  h+=`<h2>🏆 Pitch scoreboard</h2><div class="pools">${sc.map((s,p)=>`<div>${lead===p?"👑 ":""}${EM[p]} ${esc(NAMES[p])}<b>${s.n?s.a.toFixed(2):"–"}</b>${s.n} rated pitch${s.n==1?"":"es"}</div>`).join("")}</div><p class="mu">Average of the ratings each pitch got from both of you.</p>`;
- h+=`<h2>⭐ Watched &amp; rated</h2>`;
+ h+=`<h2>⭐ Watched &amp; rated</h2>${me!==null&&S.history.some(x=>x.by!=null)?`<p class="mu">Mistapped? Tap your own stars again to change your rating.</p>`:""}`;
  if(!S.history.length)h+=`<p class="mu">Nothing yet. Your first pick lands here 🎬</p>`;
  S.history.slice(0,12).forEach((x,i)=>{const m=map.get(x.k),r=x.r||{};
   h+=`<div class="h"><div class="t">${esc(m?m[0]:x.k.split("|")[0])} <span class="mu">· ${x.by==null?"":esc(NAMES[x.by])+"'s pick · "}${esc(x.d)}${(x.n||1)>1?" · "+x.n+" nights":""}${x.k===S.current&&x.stops&&x.stops.length?" · ⏸️ "+fmtT(x.stops[0].t):""}${avg(x)}</span></div>
