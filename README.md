@@ -1,6 +1,6 @@
 # Family Portal
 
-Tabs: 🎬 Movie Night, 🧸 Creche & WFH (drop-off/pick-up and who works where), 🗓️ Year (trips, guests, big events), 🧳 Trips (plans for each trip on the Year tab), 🎟️ Vouchers (gift cards by expiry), 💶 Money (net worth, accounts, family budget; locked to Google accounts), 🎁 Wishlists, ⚙️ Family (names used across the tabs).
+Tabs: 🎬 Movie Night, 🧸 Creche & WFH (drop-off/pick-up and who works where), 🤱 Feeding (when to breastfeed after alcohol, daily caffeine; saved only on that phone), 🗓️ Year (trips, guests, big events), 🧳 Trips (plans for each trip on the Year tab), 🎟️ Vouchers (gift cards by expiry), 💶 Money (net worth, accounts, family budget; locked to Google accounts), 🎁 Wishlists, ⚙️ Family (names used across the tabs).
 
 A small static site with one tab per family page, hosted on GitHub Pages.
 
