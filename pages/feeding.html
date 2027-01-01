@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Feeding</title>
+<link rel="stylesheet" href="../css/family.css?v=25">
+<script src="../js/store.js?v=25"></script>
+<script src="../js/family.js?v=25"></script>
+<style>
+.big{font-size:30px;font-weight:800;line-height:1.15;margin:2px 0 6px}
+.card.wait{border-color:#f08c00}.card.clear{border-color:var(--ok)}
+.warn{border-left:4px solid #f08c00;padding-left:10px;margin:10px 0 0;font-size:14px}
+.bar{height:10px;border-radius:6px;background:var(--ln);overflow:hidden;margin:8px 0}
+.bar i{display:block;height:100%;background:var(--ok)}.bar.over i{background:#f08c00}
+.item{display:flex;gap:10px;align-items:center;padding:6px 0}.item .sp{min-width:0}
+input[type=number],input[type=datetime-local]{font:inherit;border:2px solid var(--ln);background:var(--card);color:var(--tx);border-radius:12px;padding:8px 10px;min-width:0}
+input[type=number]{width:84px}input[type=datetime-local]{flex:1}
+.pv{margin:12px 0 0;font-weight:700}
+li{margin-bottom:6px}ul{padding-left:20px;margin:6px 0}
+</style>
+</head><body><main>
+<h1>🤱 Feeding</h1>
+<p class="tag">When you can breastfeed after a drink, and how much caffeine is left for today.</p>
+<div id="status"></div>
+<h2>➕ Add a drink</h2>
+<div class="card" id="form"></div>
+<div id="log"></div>
+<h2>ℹ️ How this is worked out</h2>
+<div class="card" style="font-size:14px">
+<ul>
+<li><b style="font-size:inherit">Alcohol:</b> 3 hours for every 14 g of pure alcohol (about one drink), counted from when you finish, and never less than 2 hours. Drinks close together add up. This is the slow end of the published ranges, so it needs no body weight.</li>
+<li>Above 42 g (about three drinks), it waits at least 12 hours after the last one.</li>
+<li><b style="font-size:inherit">Caffeine:</b> there is no set waiting time. The guidance is a limit of 200 mg a day, spread out. It peaks in milk about 1 hour after a cup, so feeding just before one is the gentlest timing.</li>
+<li><b style="font-size:inherit">Young babies:</b> avoid alcohol completely in the first month. Newborn and premature babies clear caffeine very slowly, so aim well below the limit.</li>
+<li>Pumping and throwing milk away doesn't clear alcohol faster. Milk expressed before drinking is fine to give.</li>
+<li>If you still feel the alcohol, wait longer whatever the clock says, have a sober adult look after the baby, and don't share a bed with them.</li>
+</ul>
+<p class="mu">These are estimates, not medical advice. Not drinking is the safest choice. Ask your doctor or midwife if your baby was premature or is unwell, or if you take medicines.</p>
+<p class="mu">Sources:
+<a target="_blank" rel="noopener" href="https://www.cdc.gov/breastfeeding-special-circumstances/hcp/vaccine-medication-drugs/alcohol.html">CDC</a>,
+LactMed (<a target="_blank" rel="noopener" href="https://www.ncbi.nlm.nih.gov/books/NBK501469/">alcohol</a>, <a target="_blank" rel="noopener" href="https://www.ncbi.nlm.nih.gov/books/NBK501467/">caffeine</a>),
+<a target="_blank" rel="noopener" href="https://www.breastfeeding.asn.au/sites/default/files/2022-05/Alcohol%20and%20breastfeeding%20a%20guide%20for%20mothers.pdf">Australian Breastfeeding Association</a>,
+<a target="_blank" rel="noopener" href="https://alcool-info-service.fr/sinformer-et-evaluer-sa-consommation/grossesse-et-allaitement/jallaite-est-ce-que-je-peux-boire-de">Alcool Info Service</a>,
+<a target="_blank" rel="noopener" href="https://www.efsa.europa.eu/en/topics/topic/caffeine">EFSA</a>.</p>
+</div>
+<p class="mu">🔒 Drinks are saved only on this phone and removed after 3 days.</p>
+</main>
+<script>
+const F = Family, $ = id => document.getElementById(id);
+const H = 36e5, KEY = "fp_feeding";
+// Alcohol timing: deliberately the cautious end of the sources listed on the page.
+const STD = 14, HOURS_PER_G = 3 / STD, MIN_H = 2, HEAVY_G = 3 * STD, HEAVY_H = 12;
+const CAF_MAX = 200;
+const grams = (ml, pct) => ml * pct / 100 * 0.789;
+
+const ALC = [
+  { n: "🍷 Wine", ml: 125, pct: 12.5 }, { n: "🥂 Bubbly", ml: 125, pct: 12 },
+  { n: "🍺 Beer", ml: 250, pct: 5 }, { n: "🍺 Large beer", ml: 500, pct: 5 },
+  { n: "🥃 Spirits", ml: 40, pct: 40 }, { n: "🍸 Cocktail", ml: 60, pct: 40, d: "60 ml of spirits" },
+  { n: "✏️ Other", other: 1, ml: 125, pct: 12 } ];
+const CAF = [
+  { n: "☕ Espresso", mg: 80 }, { n: "☕ Filter coffee", mg: 90 }, { n: "🫖 Black tea", mg: 50 },
+  { n: "🥤 Cola", mg: 40 }, { n: "⚡ Energy drink", mg: 80 }, { n: "✏️ Other", other: 1, mg: 60 } ];
+
+let L = [];   // {id, k:"a"|"c", n, q, v (grams or mg), t (ms, when finished)}
+const keep = () => { L = L.filter(x => x.t > Date.now() - 72 * H); };
+const load = () => { try { L = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { L = []; } keep(); };
+const save = () => { keep(); try { localStorage.setItem(KEY, JSON.stringify(L)); } catch (e) { alert("This phone couldn't save the drink, so it will be forgotten when you leave this tab."); } };
+
+// Adds drinks up in order. Each one starts clearing once the previous ones are done.
+function clearance(list) {
+  let free = 0, g = 0;
+  list.filter(x => x.k === "a").sort((a, b) => a.t - b.t).forEach(x => {
+    if (x.t >= free) g = 0;
+    g += x.v;
+    free = Math.max(Math.max(free, x.t) + x.v * HOURS_PER_G * H, x.t + MIN_H * H);
+    if (g > HEAVY_G + 0.01) free = Math.max(free, x.t + HEAVY_H * H);
+  });
+  return { free: Math.ceil(free / 3e5) * 3e5, g };   // round up to 5 minutes
+}
+const day = t => new Date(t).toDateString();
+const cafOn = (t, list) => list.filter(x => x.k === "c" && day(x.t) === day(t)).reduce((s, x) => s + x.v, 0);
+
+function when(t) {
+  const time = new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }), now = new Date();
+  if (day(t) === day(now)) return time;
+  if (day(t) === day(F.addDays(now, 1))) return time + " tomorrow";
+  if (day(t) === day(F.addDays(now, -1))) return time + " yesterday";
+  return time + " " + new Date(t).toLocaleDateString(undefined, { weekday: "long" });
+}
+const left = ms => { const m = Math.ceil(ms / 6e4), h = Math.floor(m / 60); return (h ? h + " h " : "") + (m % 60 ? m % 60 + " min" : ""); };
+
+function renderStatus() {
+  const now = Date.now(), c = clearance(L), mg = Math.round(cafOn(now, L));
+  let h;
+  if (c.free > now) h = `<div class="card wait"><span class="mu">🍷 Alcohol</span><div class="big">⏳ Wait until ${when(c.free)}</div>About ${left(c.free - now)} to go. Until then, give milk expressed before drinking, or formula.
+    ${c.g > STD ? `<p class="warn">More than one drink in a day isn't advised while breastfeeding.</p>` : ""}<p class="warn">If you still feel the alcohol then, wait longer.</p></div>`;
+  else h = `<div class="card clear"><span class="mu">🍷 Alcohol</span><div class="big">✅ OK to breastfeed</div>${c.free ? `The alcohol should have cleared by ${when(c.free)}. If you still feel it, wait longer.` : "No alcohol added in the last 3 days."}</div>`;
+  const over = mg > CAF_MAX;
+  h += `<div class="card"><span class="mu">☕ Caffeine today</span><div class="bar ${over ? "over" : ""}"><i style="width:${Math.min(100, mg / CAF_MAX * 100)}%"></i></div><b>${mg} of ${CAF_MAX} mg</b><br>
+    ${over ? "Over the daily limit, so skip caffeine for the rest of today. You can still breastfeed, but your baby may be fussier or sleep less well." : mg === CAF_MAX ? "That's the limit for today. You can still breastfeed." : `${CAF_MAX - mg} mg left today. No need to wait before breastfeeding.`}</div>`;
+  $("status").innerHTML = h;
+}
+
+const UI = { k: "a", i: 0, q: 1 };
+const local = d => F.iso(d) + "T" + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+let touched = false;   // whether the time was changed by hand
+
+function renderForm() {
+  const T = UI.k === "a" ? ALC : CAF, p = T[UI.i], t = touched && $("ft") ? $("ft").value : local(new Date());
+  $("form").innerHTML = `<div class="row seg" style="margin-top:0"><button data-k="a" class="${UI.k === "a" ? "on" : ""}">🍷 Alcohol</button><button data-k="c" class="${UI.k === "c" ? "on" : ""}">☕ Caffeine</button></div>
+    <div class="row">${T.map((x, i) => `<button class="sm ${i === UI.i ? "on" : ""}" data-i="${i}" aria-pressed="${i === UI.i}">${x.n}</button>`).join("")}</div>
+    ${p.other ? (UI.k === "a"
+      ? `<div class="row"><input type="number" id="fml" inputmode="decimal" min="1" value="${p.ml}" aria-label="Millilitres"> ml at <input type="number" id="fpc" inputmode="decimal" min="0.1" max="100" step="0.1" value="${p.pct}" aria-label="Alcohol percent"> %</div>`
+      : `<div class="row"><input type="number" id="fmg" inputmode="decimal" min="1" value="${p.mg}" aria-label="Milligrams of caffeine"> mg of caffeine</div>`)
+      : `<p class="mu" style="margin:8px 0 0">${UI.k === "a" ? (p.d || p.ml + " ml") + " at " + p.pct + "%" : "about " + p.mg + " mg of caffeine"} each</p>`}
+    <div class="row"><span class="lbl">How many</span><button class="sm" id="qm" aria-label="Fewer">−</button><b>${UI.q}</b><button class="sm" id="qp" aria-label="More">+</button></div>
+    <div class="row"><span class="lbl">Finished at</span><input type="datetime-local" id="ft" value="${t}" aria-label="Finished at"></div>
+    <p class="pv" id="pv" aria-live="polite"></p>
+    <div class="row"><button class="pri" id="add">Add</button></div>`;
+  const f = $("form");
+  f.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { UI.k = b.dataset.k; UI.i = 0; UI.q = 1; renderForm(); });
+  f.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { UI.i = +b.dataset.i; renderForm(); });
+  const step = d => { UI.q = Math.min(10, Math.max(.5, UI.q + d)); renderForm(); };
+  $("qm").onclick = () => step(-.5); $("qp").onclick = () => step(.5);
+  $("ft").oninput = () => { touched = true; preview(); };
+  [["fml", "ml"], ["fpc", "pct"], ["fmg", "mg"]].forEach(([id, key]) => { if ($(id)) $(id).oninput = () => { p[key] = parseFloat($(id).value); preview(); }; });
+  $("add").onclick = () => {
+    const x = draft(); if (!x || x.t > Date.now() + 6e4) return;
+    L.push(x); save(); UI.q = 1; touched = false; renderAll(); $("status").scrollIntoView({ block: "center" });
+  };
+  preview();
+}
+
+function draft() {
+  const p = (UI.k === "a" ? ALC : CAF)[UI.i], t = new Date($("ft").value).getTime();
+  const v = (UI.k === "a" ? (p.pct <= 100 ? grams(p.ml, p.pct) : NaN) : p.mg) * UI.q;
+  if (!(v > 0) || !isFinite(v) || isNaN(t)) return null;
+  const n = p.other ? (UI.k === "a" ? `🍹 ${p.ml} ml at ${p.pct}%` : `☕ ${p.mg} mg`) : p.n;
+  return { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), k: UI.k, n, q: UI.q, v, t };
+}
+function preview() {
+  const x = draft(), pv = $("pv"), add = $("add");
+  if (!x) { pv.textContent = "Fill in the amount and the time."; add.disabled = true; return; }
+  const future = x.t > Date.now() + 6e4, old = x.t < Date.now() - 72 * H;
+  add.disabled = future || old;
+  if (old) { pv.textContent = "That's more than 3 days ago, so there's no need to add it."; return; }
+  const all = L.concat(x);
+  if (x.k === "a") pv.textContent = `→ You could breastfeed from ${when(clearance(all).free)}`;
+  else { const mg = Math.round(cafOn(x.t, all)); pv.textContent = `→ ${mg} of ${CAF_MAX} mg that day${mg > CAF_MAX ? ", over the limit" : ""}`; }
+  if (future) pv.textContent += ". This is a plan: add it once you've finished the drink.";
+}
+
+function renderLog() {
+  const s = [...L].sort((a, b) => b.t - a.t);
+  $("log").innerHTML = s.length ? `<h2>🕒 Last 3 days</h2><div class="card">${s.map(x => `<div class="item"><div class="sp">${x.q !== 1 ? x.q + " × " : ""}${F.esc(x.n)}<br><span class="mu">${when(x.t)} · ${Math.round(x.v)} ${x.k === "a" ? "g alcohol" : "mg caffeine"}</span></div><button class="sm" data-rm="${F.attr(x.id)}" aria-label="Remove">🗑️</button></div>`).join("")}</div>` : "";
+  $("log").querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { if (confirm("Remove this drink?")) { L = L.filter(x => x.id !== b.dataset.rm); save(); renderAll(); } });
+}
+function renderAll() { renderStatus(); renderForm(); renderLog(); }
+function tick() {
+  keep(); renderStatus(); renderLog();
+  if (!touched && document.activeElement !== $("ft")) $("ft").value = local(new Date());
+  preview();
+}
+load(); renderAll();
+setInterval(tick, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { load(); tick(); } });
+window.addEventListener("storage", e => { if (e.key === KEY) { load(); tick(); } });
+</script>
+</body></html>
